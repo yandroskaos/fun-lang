@@ -1,0 +1,2 @@
+line 1, column 17: Type error: + needs two numbers or two strings, got "a = " (string) and 1 (number)
+Stack: "a = " 1

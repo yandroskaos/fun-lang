@@ -79,8 +79,8 @@ function lint(input, head, where) {
 
 function* scan(input) {
     const tokens = [
-        ["BOOL", /^true/],
-        ["BOOL", /^false/],
+        ["BOOL", /^true(?![a-zA-Z0-9])/],
+        ["BOOL", /^false(?![a-zA-Z0-9])/],
         ["STRING", /^"[^"]*"/],
         ["NUMBER", /^[0-9]+/],
         ["ID", /^[a-zA-Z][a-zA-Z0-9]*/],

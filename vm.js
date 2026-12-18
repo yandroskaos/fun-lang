@@ -209,39 +209,43 @@ const not = () => { //!
     push({type:"bool", data:!a.data})
 }
 
+// An error in the fun program (not in the interpreter): reported with the position of the code that failed
+class FunError extends Error {}
+
+const typeName = value => ({bool: "boolean"})[value.type] || value.type
+
+const describe = value => `${formatValue(value)} (${typeName(value)})`
+
+// Takes the two values an operator works on, "b a op", after checking them.
+// On error nothing is taken, so the error shows the stack as it was.
+const takeTwo = (op, valid, expected) => {
+    if (data.length < 2)
+        throw new FunError(`${op} needs two values, but the stack has ${data.length}`)
+    const [b, a] = data.slice(-2)
+    if (!valid(b, a))
+        throw new FunError(`Type error: ${op} needs ${expected}, got ${describe(b)} and ${describe(a)}`)
+    pop()
+    pop()
+    return [b, a]
+}
+
+const bothNumbers = (b, a) => b.type == "number" && a.type == "number"
+const bothStrings = (b, a) => b.type == "string" && a.type == "string"
+
 const plus = () => { //+
-    const a = pop()
-    const b = pop()
-    if(a.type == "string" && b.type == "string"){
-        push({type:"string", data:(b.data + a.data)})
-    } else {
-        push({type:"number", data:(a.data + b.data)})
-    }
+    const [b, a] = takeTwo("+", (b, a) => bothNumbers(b, a) || bothStrings(b, a), "two numbers or two strings")
+    push({type:b.type, data:(b.data + a.data)})
 }
 
-const minus = () => { //-
-    const a = pop()
-    const b = pop()
-    push({type:"number", data:(b.data - a.data)})
+const arithmetic = (op, fn) => () => {
+    const [b, a] = takeTwo(op, bothNumbers, "two numbers")
+    push({type:"number", data:fn(b.data, a.data)})
 }
 
-const times = () => { //*
-    const a = pop()
-    const b = pop()
-    push({type:"number", data:(a.data * b.data)})
-}
-
-const div = () => { // /
-    const a = pop()
-    const b = pop()
-    push({type:"number", data:(b.data / a.data)})
-}
-
-const rem = () => { // %
-    const a = pop()
-    const b = pop()
-    push({type:"number", data:(b.data % a.data)})
-}
+const minus = arithmetic("-", (b, a) => b - a)
+const times = arithmetic("*", (b, a) => b * a)
+const div   = arithmetic("/", (b, a) => b / a)
+const rem   = arithmetic("%", (b, a) => b % a)
 
 //Internals
 function executeInternal(name) {
@@ -514,7 +518,16 @@ function evaluate(program, debug = false) {
                 }
                 break
             case "operator":
-                executeOperator(item.data)
+                try {
+                    executeOperator(item.data)
+                } catch (e) {
+                    if (!(e instanceof FunError))
+                        throw e
+                    console.log(`${position(item)}${e.message}`)
+                    console.log("Stack: " + formatStack(data))
+                    process.exitCode = 1
+                    return
+                }
                 break
             /*
             case "native":
