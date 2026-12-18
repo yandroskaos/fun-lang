@@ -28,7 +28,8 @@ function syntaxError(tokens) {
     // Prefer what closes or separates (';', ']', ...); if that's nothing, list everything when it's short
     const closing = [...expected].filter(id => !starters.has(id))
     const list = (closing.length > 0 ? closing : [...expected]).map(describeExpected)
-    const hint = list.length > 0 && list.length <= 3 ? `, expected ${list.join(" or ")}` : ""
+    // An unreadable token (unknown character, unterminated string) is the error itself: no hint
+    const hint = token.id != "ERROR" && list.length > 0 && list.length <= 3 ? `, expected ${list.join(" or ")}` : ""
     return `${position(token)}Syntax error: ${describeFound(token)}${hint}`
 }
 

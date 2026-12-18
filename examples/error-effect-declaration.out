@@ -1,0 +1,3 @@
+line 2, column 1: Function "f" is declared to take one value, but this definition has two patterns
+line 4, column 1: Function "g" is declared, but not defined
+line 6, column 1: Function "f" is declared more than once

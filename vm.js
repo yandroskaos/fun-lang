@@ -3,9 +3,9 @@ const util = require('util');
 // Colors only when printing to a terminal, so piped output stays plain text
 const inspect = value => util.inspect(value, false, null, process.stdout.isTTY === true)
 
-const {astGetFunction, objectFindField, position, typeNames, isTypeName} = require('./ast');
+const {astGetFunction, astGetDeclaration, objectFindField, position, typeNames, isTypeName, patternAccepts} = require('./ast');
 const {setWhere} = require('./combinators');
-const {formatItem, formatValue, formatStack, typeName, joinAnd, countWords} = require('./format');
+const {formatItem, formatValue, formatStack, typeName, joinAnd, countWords, countValues, formatSignature} = require('./format');
 const {rules, typesAccepted} = require('./rules');
 
 const data = []
@@ -222,6 +222,23 @@ const checkInputs = name => {
         throw new FunError(`Type error: ${name} needs ${rule.expected}, got ${joinAnd(inputs.map(describe))}`)
 }
 
+// A declared function (patterns name -> results ;) checks the values it is about to take:
+// how many, and their outer types (a list for [number...], something callable for [a -> b])
+const checkDeclaration = decl => {
+    const n = decl.patterns.length
+    if (data.length < n) {
+        const has = data.length == 0 ? "the stack is empty" : `the stack has ${countValues(data.length)}`
+        throw new FunError(`${decl.name} needs ${countValues(n)}, but ${has}`)
+    }
+    const inputs = data.slice(data.length - n)
+    const fits = decl.patterns.every((pattern, i) => {
+        const accepts = patternAccepts(pattern)
+        return !accepts || accepts.includes(inputs[i].type)
+    })
+    if (!fits)
+        throw new FunError(`Type error: ${decl.name} is declared as "${formatSignature(decl)}", got ${joinAnd(inputs.map(describe))}`)
+}
+
 const plus = () => { //+ (two numbers or two strings, checked by checkInputs)
     const a = pop()
     const b = pop()
@@ -287,6 +304,10 @@ function matchShape(pattern, actual, ctx) {
 
         case "typed":
             return typeNames[pattern.data].includes(actual.type)
+
+        // [a -> b]: anything callable; what it does can only be checked before running
+        case "effect":
+            return ["list", "function", "operator"].includes(actual.type)
 
         case "variable":
             ctx[pattern.data] = actual
@@ -519,6 +540,10 @@ function step(program, item) {
                 if (program.internals.includes(item.data)) {
                     executeInternal(item.data)
                 } else {
+                    const decl = astGetDeclaration(program, item.data)
+                    if (decl)
+                        checkDeclaration(decl)
+
                     success = false
                     const defs = astGetFunction(program, item.data);
                     for(const fn of defs) {

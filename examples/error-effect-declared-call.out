@@ -1,0 +1,2 @@
+line 8, column 19: Type error: + needs two numbers or two strings, got a number and "!" (string)
+line 8, column 32: Type error: same is declared as "a a same -> boolean", got 1 (number) and "a" (string)

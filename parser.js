@@ -45,16 +45,28 @@ const toField = list => {
     return {name, ...value}
 }
 
+// A definition: patterns name [-> results] = body ;
 const toFunction = list => {
-    const [patterns, name, body] = list
-    return {name, patterns, body}
+    const [patterns, name, ...rest] = list
+    const body = rest[rest.length - 1]
+    const fn = {name, patterns, body}
+    if (rest.length == 2)
+        fn.results = rest[0].results
+    return fn
+}
+
+// A declaration: patterns name -> results ;  (an effect for all the definitions of the function)
+const toDeclaration = list => {
+    const [patterns, name, {results}] = list
+    return {name, patterns, results}
 }
 
 const toExpr = type => data => ({type, data})
 
-const enhanceAst = fns => ({
+const enhanceAst = items => ({
     internals:["show"],
-    fns
+    fns: items.filter(item => "body" in item),
+    decls: items.filter(item => !("body" in item))
 })
 
 
@@ -78,11 +90,14 @@ const pattern_repeat       = rule.make()
 const pattern_list         = rule.make()
 const pattern_field        = rule.make()
 const pattern_object       = rule.make()
+const pattern_effect       = rule.make()
 const pattern              = rule.make()
 
 const function_pattern     = rule.make()
 const function_body        = rule.make()
 const function_definition  = rule.make()
+const function_results     = rule.make()
+const function_declaration = rule.make()
 
 const program              = rule.make()
 
@@ -123,13 +138,20 @@ rule.set(pattern_repeat,       sequence(pattern, ignore("...")),                
 rule.set(pattern_list,         aggregate_pattern("[", pattern, "]"),                                                compose(prune, toExpr("list"))   );
 rule.set(pattern_field,        sequence(choice(match("ID"), match("_")), optional(sequence(ignore(":"), pattern))), toField                          );
 rule.set(pattern_object,       aggregate_pattern("{", pattern_field, "}"),                                          compose(prune, toExpr("object")) );
-rule.set(pattern,              sequence(optional(pattern_name), choice(pattern_list, pattern_object, pattern_basic)), bindName                       );
+// "[a b -> c]" matches something callable (a list, a function or an operator) that takes a and b and leaves c
+rule.set(pattern_effect,       sequence(ignore("["), star(choice(pattern_repeat, pattern)), ignore("->"), plus(pattern), ignore("]")),
+                                                                                                                    ([inputs, outputs]) => ({type:"effect", inputs, outputs}) );
+rule.set(pattern,              sequence(optional(pattern_name), choice(pattern_effect, pattern_list, pattern_object, pattern_basic)), bindName       );
 
-rule.set(function_pattern,     sequence(notAt(sequence(match("ID"), ignore("="))), pattern),                prune      );
-rule.set(function_body,        sequence(plus(expr), ignore(";")),                                           prune      );
-rule.set(function_definition,  sequence(star(function_pattern), match("ID"), ignore("="), function_body ),  toFunction );
+// The function name is the last name before "=" or "->"
+rule.set(function_pattern,     sequence(notAt(sequence(match("ID"), choice(ignore("="), ignore("->")))), pattern),     prune         );
+// A body can be empty: "x drop = ;"
+rule.set(function_body,        sequence(star(expr), ignore(";")),                                                      prune         );
+rule.set(function_results,     sequence(ignore("->"), plus(pattern)),                                                  compose(prune, results => ({results})) );
+rule.set(function_definition,  sequence(star(function_pattern), match("ID"), optional(function_results), ignore("="), function_body), toFunction );
+rule.set(function_declaration, sequence(star(function_pattern), match("ID"), function_results, ignore(";")),          toDeclaration );
 
-rule.set(program, sequence(plus(function_definition), ignore("END")), compose(prune, enhanceAst) );
+rule.set(program, sequence(plus(choice(function_definition, function_declaration)), ignore("END")), compose(prune, enhanceAst) );
 
 const parse = program
 

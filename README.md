@@ -222,6 +222,44 @@ main = 3 sq show             // 9: a bare function name calls it
        3 'sq runQuoted show ; // 9: in a quotation, a variable's value is used as code
 ```
 
+## Effects
+
+__fun__ is dynamic, but a function can say what it does to the stack: its **effect**, written with `->` after its name. What comes before the name are its inputs, as usual, and what comes after `->` are its results, from bottom to top. An effect is optional, and it can be written in two places:
+
+| Form | Meaning |
+|---|---|
+| `patterns name = body ;` | a definition, without effect |
+| `patterns name -> results = body ;` | a definition with an effect, checked for that definition |
+| `patterns name -> results ;` | a **declaration**: an effect for all the definitions of the function |
+
+Results are types: a type name (`number`, `string`, `boolean`, `list`, `object`, `function`), `[t...]` for a list of `t`, `[a -> b]` for something callable, or a name used in the inputs, meaning "the same type as that input". `void` means no values: it is the only way to say that a function leaves nothing. A body can be empty, so a function that does nothing at all is written `= ;`.
+
+```
+a@number b@number add -> number = a b + ;
+a b swap -> b a = b a ;                   // the same types as b and a
+[x rest...] head -> x = x ;               // the type of the first item
+x drop -> void = ;                        // leaves nothing, and the body is empty
+x print -> void = x show ;
+
+// A declaration covers all the definitions; in it, names are types ("a list of a")
+[a...] fn@[a -> b] map -> [b...] ;
+[]        _  map = [] ;
+[x xs...] fn map = x fn . xs fn map :: ;
+
+n@number fact -> number ;
+0 fact = 1 ;
+n fact = n 1 - fact n * ;
+
+main = 1 2 add print 1 2 swap drop print [7 8] head print
+       [1 2 3] [10 *] map print 5 fact print ;
+```
+
+What is checked:
+
+- **Before running**, a definition with an effect can only use its inputs, and what it leaves must be its results: `a@number b@number add -> number = a b ;` is an error, as it leaves two numbers. A call to a declared function takes the inputs its declaration says, with their types, and leaves its results, so the code after it is checked too: `5 fact "a" +` is an error. In a declaration, a name used twice must have the same type both times: with `a a same -> boolean ;`, `1 "a" same` is an error.
+- **When running**, a call to a declared function checks how many values it takes and their types: the outer type only, so `[number...]` checks that it is a list, and `[a -> b]` that it is something callable. What a function leaves, and what a quotation does, are checked only before running.
+- A function has one declaration at most, the declaration needs at least one definition, and every definition must take as many values as the declaration.
+
 ## More examples
 ```
 // Bifurcations aka if-then-else

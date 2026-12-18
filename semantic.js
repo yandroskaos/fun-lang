@@ -1,10 +1,14 @@
-const {astFunctionExists, isTypeName, position} = require('./ast');
+const {astFunctionExists, astGetFunction, isTypeName, position} = require('./ast');
+const {formatPattern, countValues} = require('./format');
+
+const countPatterns = n => countValues(n).replace("value", "pattern")
 const {checkTypes} = require('./typecheck');
 
 // The names a pattern binds, with the node that binds each one:
 //   - plain names ("symbol" before names are processed, "variable" after), except type names
 //   - name@ before any pattern
 //   - object keys, which also name their value ({a} and {a:x} both bind a), except "_" and type names
+// Names inside an effect ([a -> b]) are types, not values, so they are not included.
 const patternGetSymbols = pattern => {
     let symbols = []
 
@@ -58,6 +62,11 @@ const functionProcessPatternsSymbols = (ast, expr) => {
 
         functionProcessPatternsSymbols(ast, expr.data)
 
+    } else if (expr.type == "effect") {
+
+        for(const item of expr.inputs.concat(expr.outputs))
+            functionProcessPatternsSymbols(ast, item)
+
     } else if (expr.type == "list" || expr.type == "object") {
 
         for(const item of expr.data)
@@ -73,7 +82,7 @@ const exprsCollectFuncrefs = exprs => exprs.flatMap(expr =>
 
 const astVerifyFuncrefs = ast => {
     let failure = false
-    for (const fn of ast.fns) {
+    for (const fn of ast.fns.concat(ast.decls.map(decl => ({...decl, body: []})))) {
         for (const expr of exprsCollectFuncrefs(fn.patterns.concat(fn.body))) {
             const name = expr.data
             if (!ast.internals.includes(name) && !astFunctionExists(ast, name)) {
@@ -91,7 +100,12 @@ const astProcessSymbols = ast => {
         for (const expr of fn.body) {
             functionProcessBodySymbols(fn.patterns, expr)
         }
-        for (const expr of fn.patterns) {
+        for (const expr of fn.patterns.concat(fn.results || [])) {
+            functionProcessPatternsSymbols(ast, expr)
+        }
+    }
+    for (const decl of ast.decls) {
+        for (const expr of decl.patterns.concat(decl.results)) {
             functionProcessPatternsSymbols(ast, expr)
         }
     }
@@ -116,20 +130,28 @@ const astVerifyFunctionPatterns = ast => {
 const isComposite = pattern => pattern.type == "list" || pattern.type == "object"
 
 // Visits every pattern at any depth, with the list of patterns it is part of
-const patternsWalk = (patterns, visit) => {
+// (and whether it is the outputs of an effect, where "void" can be)
+const patternsWalk = (patterns, visit, isOutputs = false) => {
     for (const pattern of patterns) {
-        visit(pattern, patterns)
+        visit(pattern, patterns, isOutputs)
         if (pattern.type == "repeat")
             patternsWalk([pattern.data], visit)
         if (isComposite(pattern))
             patternsWalk(pattern.data, visit)
+        if (pattern.type == "effect") {
+            patternsWalk(pattern.inputs, visit)
+            patternsWalk(pattern.outputs, visit, true)
+        }
     }
 }
+
+// Definitions and declarations: everything with patterns (and maybe results)
+const astSignatures = ast => ast.fns.concat(ast.decls)
 
 // Runs a check on every function, printing each message it returns; true if there were none
 const verifyEach = (ast, checkFunction) => {
     let failure = false
-    for (const fn of ast.fns) {
+    for (const fn of astSignatures(ast)) {
         for (const message of checkFunction(fn)) {
             console.log(message)
             failure = true
@@ -141,7 +163,7 @@ const verifyEach = (ast, checkFunction) => {
 // "p..." goes on the last item of a list or object, and p is a single item (not a list or object)
 const astVerifyRepeats = ast => verifyEach(ast, fn => {
     const messages = []
-    patternsWalk(fn.patterns, (pattern, siblings) => {
+    patternsWalk(fn.patterns.concat(fn.results || []), (pattern, siblings) => {
         if (pattern.type != "repeat")
             return
         if (siblings[siblings.length - 1] != pattern)
@@ -156,13 +178,86 @@ const astVerifyRepeats = ast => verifyEach(ast, fn => {
 const astVerifyTypeNames = ast => verifyEach(ast, fn => {
     const messages = []
     if (isTypeName(fn.name))
-        messages.push(`${position(fn.body[0])}"${fn.name}" is a type name, so it can't name a function`)
-    patternsWalk(fn.patterns, pattern => {
+        messages.push(`${position(fn)}"${fn.name}" is a type name, so it can't name a function`)
+    patternsWalk(fn.patterns.concat(fn.results || []), pattern => {
         if (pattern.bind && isTypeName(pattern.bind))
             messages.push(`${position(pattern)}Function "${fn.name}": "${pattern.bind}" is a type name, so it can't name a value`)
     })
     return messages
 })
+
+// Every name a pattern uses, also as a type inside [a -> b]: what results may refer to
+const patternsAllNames = patterns => {
+    const names = new Set()
+    patternsWalk(patterns, pattern => {
+        if (pattern.bind)
+            names.add(pattern.bind)
+        if (pattern.type == "variable")
+            names.add(pattern.data)
+        if ("name" in pattern && pattern.name != "_")
+            names.add(pattern.name)
+    })
+    return names
+}
+
+const isVoid = pattern => pattern.type == "typed" && pattern.data == "void"
+
+// Effects: "void" alone means no values, and is the only way to say it; it can't be matched.
+// Results are types: a type name, a name from the inputs (its type), [t...], [a -> b] or an object pattern.
+const astVerifyEffects = ast => verifyEach(ast, fn => {
+    const messages = []
+    const where = `Function "${fn.name}"`
+
+    // void: only alone, in results or in the outputs of an effect
+    const checkVoid = (list, node) => {
+        if (list.length > 1 && list.some(isVoid))
+            messages.push(`${position(node)}${where}: void means no values, so it can't go with other results`)
+    }
+    patternsWalk(fn.patterns.concat(fn.results || []), (pattern, siblings, isOutputs) => {
+        if (pattern.type == "effect")
+            checkVoid(pattern.outputs, pattern)
+        if (isVoid(pattern) && !isOutputs && !(fn.results || []).includes(pattern))
+            messages.push(`${position(pattern)}${where}: void means no values, so it can only be a result, as in "-> void"`)
+    })
+
+    if (!fn.results)
+        return messages
+
+    checkVoid(fn.results, fn)
+    const names = patternsAllNames(fn.patterns)
+    patternsWalk(fn.results, pattern => {
+        if (["number", "string", "bool", "function", "operator", "any"].includes(pattern.type) || pattern.bind)
+            messages.push(`${position(pattern)}${where}: results are types, so "${formatPattern(pattern)}" can't be one`)
+        if (pattern.type == "variable" && !names.has(pattern.data))
+            messages.push(`${position(pattern)}${where}: the result "${pattern.data}" is not a type, nor a name used in the inputs`)
+    })
+    return messages
+})
+
+// A declaration (patterns name -> results ;) describes all the definitions of a function:
+// there is one at most, the function is defined, and every definition takes as many values
+const astVerifyDeclarations = ast => {
+    let failure = false
+    const fail = message => {
+        console.log(message)
+        failure = true
+    }
+    const seen = new Set()
+    for (const decl of ast.decls) {
+        if (seen.has(decl.name)) {
+            fail(`${position(decl)}Function "${decl.name}" is declared more than once`)
+            continue
+        }
+        seen.add(decl.name)
+        const defs = astGetFunction(ast, decl.name)
+        if (defs.length == 0)
+            fail(`${position(decl)}Function "${decl.name}" is declared, but not defined`)
+        for (const fn of defs)
+            if (fn.patterns.length != decl.patterns.length)
+                fail(`${position(fn)}Function "${fn.name}" is declared to take ${countValues(decl.patterns.length)}, but this definition has ${countPatterns(fn.patterns.length)}`)
+    }
+    return !failure
+}
 
 // Function names called in a body, at any depth (also inside quotations, which run later)
 const exprsCollectCalls = exprs => exprs.flatMap(expr =>
@@ -200,6 +295,14 @@ function check(ast) {
 
     //Verify that "..." is used only where it can be
     if(!astVerifyRepeats(ast))
+        return false;
+
+    //Verify void and results (-> ...)
+    if(!astVerifyEffects(ast))
+        return false;
+
+    //Verify declarations (patterns name -> results ;)
+    if(!astVerifyDeclarations(ast))
         return false;
 
     //Verify that symbols in patterns are not defined multiple times

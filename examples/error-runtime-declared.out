@@ -1,0 +1,3 @@
+4
+line 5, column 11: Type error: half is declared as "n@number half -> number", got "a" (string)
+Stack: "a"

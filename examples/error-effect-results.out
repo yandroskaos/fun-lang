@@ -1,0 +1,3 @@
+line 1, column 1: Function "add" should leave number, as its "-> number" says, but this definition leaves a (number) and b (number)
+line 2, column 1: Function "count" should leave void, as its "-> void" says, but this definition leaves x and x
+line 3, column 20: + needs two values, but the stack has one value (a definition with an effect can only use its inputs)
