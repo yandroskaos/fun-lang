@@ -12,6 +12,29 @@ const code = []
 const pop  = ()   => data.pop()
 const push = item => data.push(item)
 
+// Values printed as they are written in fun, so printed values can be pasted back into a program.
+// Lists and objects hold code (a list is a quotation): a call prints as "sq" and a function value as "'sq".
+// On the stack, a function is a value, so it prints as "'sq".
+const formatItem = item => {
+    switch(item.type) {
+        case "number":   return String(item.data)
+        case "string":   return `"${item.data}"`
+        case "bool":     return String(item.data)
+        case "list":     return `[${item.data.map(formatItem).join(" ")}]`
+        case "object":   return `{${item.data.map(field => `${field.name}:${formatItem(field)}`).join(" ")}}`
+        case "function": return item.data
+        case "funcref":  return `'${item.data}`
+        case "operator": return item.data
+        case "push":     return formatValue(item.data)
+    }
+    return `<${item.type}>`
+}
+
+const formatValue = value => value.type == "function" ? `'${value.data}` : formatItem(value)
+
+// The stack from bottom to top, as it would be written to build it
+const formatStack = stack => stack.length > 0 ? stack.map(formatValue).join(" ") : "(empty)"
+
 // Deep copy that keeps the hidden source positions, so runtime errors can say where the code was written
 const copy = item => {
     if (Array.isArray(item))
@@ -231,7 +254,7 @@ function executeInternal(name) {
 
 const show = () => {
     const a = pop()
-    console.log(a.type == "function" ? `'${a.data}` : inspect(a.data))
+    console.log(formatValue(a))
 }
 
 
@@ -441,8 +464,9 @@ function evaluate(program, debug = false) {
 
     while(code.length > 0) {
         if(debug) {
-            console.log("CODE = ", inspect(code))
-            console.log("DATA = ", inspect(data))
+            // The code stack runs from its end, so it is printed reversed: next item first
+            console.log("Code: " + (code.length > 0 ? [...code].reverse().map(formatItem).join(" ") : "(empty)"))
+            console.log("Stack: " + formatStack(data))
             console.log("----------------------------")
         }
 
@@ -483,7 +507,7 @@ function evaluate(program, debug = false) {
 
                     if(!success) {
                         console.log(`${position(item)}No stack match for function "${item.data}"`)
-                        console.log("DATA = ", inspect(data))
+                        console.log("Stack: " + formatStack(data))
                         process.exitCode = 1
                         return
                     }
@@ -502,7 +526,7 @@ function evaluate(program, debug = false) {
 
     // Show whatever is left on the stack, if anything
     if(data.length > 0) {
-        console.log("DATA = ", inspect(data))
+        console.log("Stack: " + formatStack(data))
     }
 }
 

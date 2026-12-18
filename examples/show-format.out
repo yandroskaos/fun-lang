@@ -1,0 +1,15 @@
+1
+"two"
+true
+3.5
+[]
+{}
+[1 "two" [true []]]
+{name:"Ann" tags:[1 2] address:{city:"Rome"}}
+[sq 1 +]
+['sq]
+'sq
+'sq
+[1 2 3]
+{k:[sq]}
+Stack: 1 [2] {a:1}

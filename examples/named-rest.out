@@ -1,15 +1,8 @@
-[
-  { type: 'number', data: 1 },
-  { type: 'number', data: 2 },
-  { type: 'number', data: 3 }
-]
+[1 2 3]
 1
-[ { type: 'number', data: 2 }, { type: 'number', data: 3 } ]
-[
-  { name: 'a', type: 'number', data: 1 },
-  { name: 'b', type: 'number', data: 2 }
-]
+[2 3]
+{a:1 b:2}
 1
-[ { name: 'b', type: 'number', data: 2 } ]
-'fewer than two keys'
-'two or more keys'
+{b:2}
+"fewer than two keys"
+"two or more keys"

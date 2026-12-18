@@ -69,7 +69,7 @@ These are all the operators. Like functions, they take their arguments from the 
 | `/` | `a b /` | division, with decimals: `7 2 /` gives `3.5` |
 | `%` | `a b %` | remainder, so `7 2 %` gives `1` |
 
-Besides the operators, `show` is the only internal function: it prints and removes the value on top of the stack.
+Besides the operators, `show` is the only internal function: it prints and removes the value on top of the stack. Values are printed as they are written in __fun__, such as `[1 "two" [true]]`, `{name:"Ann" tags:[1 2]}` or `'sq` for a function, so they can be pasted back into a program. If anything is left on the stack when the program ends, it is printed from bottom to top, as in `Stack: 1 [2] {a:1}`.
 
 In patterns, `#` names the rest of a list or object: `[x]#xs` matches a list with at least one element, binding the first one to `x` and the remaining ones to `xs`. (Older versions used `[x]::xs`, which is now reported as an error.)
 

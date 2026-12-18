@@ -1,6 +1,2 @@
 line 4, column 10: No stack match for function "first"
-DATA =  [
-  { type: 'number', data: 1 },
-  { type: 'number', data: 2 },
-  { type: 'number', data: 5 }
-]
+Stack: 1 2 5

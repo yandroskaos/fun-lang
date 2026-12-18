@@ -1,5 +1,5 @@
-'one item'
-'not one item'
-'not one item'
+"one item"
+"not one item"
+"not one item"
 []
-[ { type: 'number', data: 3 } ]
+[3]
