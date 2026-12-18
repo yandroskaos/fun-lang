@@ -1,0 +1,4 @@
+Function "map" uses "::" in its patterns. To match the rest of a list, use "#", as in "[x]#xs"
+Function "filter" uses "::" in its patterns. To match the rest of a list, use "#", as in "[x]#xs"
+Function "reduce" uses "::" in its patterns. To match the rest of a list, use "#", as in "[x]#xs"
+bad input

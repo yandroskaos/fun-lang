@@ -104,6 +104,28 @@ const astVerifyFunctionPatterns = ast => {
     return !failure;
 }
 
+const isComposite = pattern => pattern.type == "list" || pattern.type == "object"
+
+// True if "::" directly follows a list or object pattern, at any depth: the shape of the old rest syntax.
+// A "::" elsewhere, such as "[::]", is a real operator pattern matching a quoted cons.
+const patternsUseOldRestSyntax = patterns => patterns.some((pattern, i) =>
+    (pattern.type == "operator" && pattern.data == "::" && i > 0 && isComposite(patterns[i - 1])) ||
+    (isComposite(pattern) && patternsUseOldRestSyntax(pattern.data)))
+
+// "::" was the old syntax for the rest of a list in patterns ("[x]::xs"), now it is "[x]#xs".
+// Without this check, "::" is silently parsed as an operator pattern that never matches.
+const astVerifyNoConsInPatterns = ast => {
+    let failure = false
+    for (const fn of ast.fns) {
+        if (patternsUseOldRestSyntax(fn.patterns)) {
+            console.log(`Function "${fn.name}" uses "::" in its patterns. To match the rest of a list, use "#", as in "[x]#xs"`)
+            failure = true;
+        }
+    }
+
+    return !failure;
+}
+
 const astVerifyFunctionBodies = ast => {
     let failure = false
     for (const fn of ast.fns) {
@@ -124,6 +146,10 @@ const astMainDefined = ast => astFunctionExists(ast, "main")
 function check(ast) {
     //We substitute every symbol in body either as variable or function
     astProcessSymbols(ast);
+
+    //Verify that patterns do not use the old "::" rest syntax
+    if(!astVerifyNoConsInPatterns(ast))
+        return false;
 
     //Verify that symbols in patterns are not defined multiple times
     if(!astVerifyFunctionPatterns(ast)) 

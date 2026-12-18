@@ -104,7 +104,7 @@ const program              = rule.make()
 
 
 rule.set(operator, choice(
-    match("."), match(":"), match("::"), match("="),
+    match("."), match(":"), match("::"),
     match("=="), match("!="), match(">="), match("<="), match(">"), match("<"),
     match("&&"), match("||"), match("!"),
     match("+"), match("-"), match("*"), match("/"), match("%")),

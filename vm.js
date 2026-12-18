@@ -1,5 +1,8 @@
 const util = require('util');
 
+// Colors only when printing to a terminal, so piped output stays plain text
+const inspect = value => util.inspect(value, false, null, process.stdout.isTTY === true)
+
 const {astGetFunction, objectFindField} = require('./ast');
 
 const data = []
@@ -165,7 +168,7 @@ const plus = () => { //+
     const a = pop()
     const b = pop()
     if(a.type == "string" && b.type == "string"){
-        push({type:"string", data:(a.data + b.data)})
+        push({type:"string", data:(b.data + a.data)})
     } else {
         push({type:"number", data:(a.data + b.data)})
     }
@@ -206,7 +209,7 @@ function executeInternal(name) {
 
 const show = () => {
     const a = pop()
-    console.log(util.inspect(a.data, false, null, true))
+    console.log(inspect(a.data))
 }
 
 
@@ -222,8 +225,9 @@ function matchItem(pattern, actual, ctx) {
             return true
 
         case "function":
+        case "operator":
             return (actual.type == pattern.type && actual.data == pattern.data)
-    
+
         case "variable":
             ctx[pattern.data] = actual
             return true
@@ -236,9 +240,9 @@ function matchItem(pattern, actual, ctx) {
     }
 
     console.log("[ERROR] can't reach here")
-    console.log("PATTERN = ", util.inspect(pattern, false, null, true))
-    console.log("ACTUAL  = ", util.inspect(actual, false, null, true))
-    console.log("CTX     = ", util.inspect(ctx, false, null, true))
+    console.log("PATTERN = ", inspect(pattern))
+    console.log("ACTUAL  = ", inspect(actual))
+    console.log("CTX     = ", inspect(ctx))
     throw "[ERROR] at matchItem"
 }
 
@@ -251,14 +255,16 @@ function matchList(pattern, actual, ctx) {
         return actual.data.length == 0
 
     // Check list
+    let hasRest = false
     for(let i = 0; i < pattern.data.length; i++)
     {
         const patternItem = pattern.data[i]
 
-        //Check if there is a "rest" as that will match
+        //Check if there is a "rest" (always the last item) as that will match the remaining items
         if(patternItem.type == "rest") {
             ctx[patternItem.data] = {type: "list", data: copy(actual.data.slice(i))}
-            return true;
+            hasRest = true
+            break
         }
 
         //Check if index is actually greater that stack list length
@@ -271,6 +277,10 @@ function matchList(pattern, actual, ctx) {
         if(!matchItem(patternItem, stackItem, ctx))
             return false;
     }
+
+    //Without a rest, the list must not have more items than the pattern
+    if(!hasRest && actual.data.length != pattern.data.length)
+        return false
 
     //Add name as this list to ctx if matched and if named
     if("name" in pattern) {
@@ -303,7 +313,7 @@ function matchObject(pattern, actual, ctx) {
             }
 
             ctx[patternItem.data] = {type: "object", data: rest}
-            return true;
+            break
         }
 
         mustHaveKeys++;
@@ -404,8 +414,8 @@ function evaluate(program, debug = false) {
 
     while(code.length > 0) {
         if(debug) {
-            console.log("CODE = ", util.inspect(code, false, null, true))
-            console.log("DATA = ", util.inspect(data, false, null, true))
+            console.log("CODE = ", inspect(code))
+            console.log("DATA = ", inspect(data))
             console.log("----------------------------")
         }
 
@@ -438,7 +448,8 @@ function evaluate(program, debug = false) {
 
                     if(!success) {
                         console.log("[ERROR] No stack match for function: ", defs[0].name)
-                        console.log("DATA = ", util.inspect(data, false, null, true))
+                        console.log("DATA = ", inspect(data))
+                        process.exitCode = 1
                         return
                     }
                 }
@@ -454,7 +465,10 @@ function evaluate(program, debug = false) {
         }
     }
 
-    console.log("DATA = ", util.inspect(data, false, null, true))
+    // Show whatever is left on the stack, if anything
+    if(data.length > 0) {
+        console.log("DATA = ", inspect(data))
+    }
 }
 
 module.exports = {

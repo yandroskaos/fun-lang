@@ -18,5 +18,6 @@ fs.readFile(
             evaluate(result.ast, debug)
         } else {
             console.log("bad input")
+            process.exitCode = 1
         }
 });

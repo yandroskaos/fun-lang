@@ -11,3 +11,5 @@ test/*.log
 *.exe
 *.fun
 test*.js
+!examples/*.fun
+!test.js

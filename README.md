@@ -10,13 +10,13 @@ true  then else branch = then . ;
 false then else branch = else . ;
 
 []      _  map = [] ;
-[x]::xs fn map = x fn . xs fn map :: ;
+[x]#xs  fn map = x fn . xs fn map :: ;
 
 []      _  filter = [] ;
-[x]::xs fn filter = x fn . [x xs fn filter ::] [xs fn filter] branch ;
+[x]#xs  fn filter = x fn . [x xs fn filter ::] [xs fn filter] branch ;
 
 []      v _  reduce = v ;
-[x]::xs v fn reduce = xs v x fn . fn reduce ;
+[x]#xs  v fn reduce = xs v x fn . fn reduce ;
 
 makeBigger  = 10 * ;
 bigEnough   = 50 > ;
@@ -39,7 +39,7 @@ The composite types are lists and objects (javascript style, but only data)
 Another example:
 ```
 []      _  map = [] ;
-[x]::xs fn map = x fn . xs fn map :: ;
+[x]#xs  fn map = x fn . xs fn map :: ;
 
 {}      _  map = {} ;
 {v l r} fn map = "v" v fn . "l" l fn map "r" r fn map {} : : : ;
@@ -51,6 +51,27 @@ Here we have two `map` functions, one for lists and the other for objects that s
 Or it is a single function, as you prefer.
 
 There you can see that `::` is the `cons` primitive for lists while `:` is the attribute-append operator.
+
+These are all the operators. Like functions, they take their arguments from the stack, so in `a b op` the value `b` is on top:
+
+| Operator | Usage | Result |
+|---|---|---|
+| `.` | `[code] .` | **apply**: runs a quoted list as code |
+| `::` | `x list ::` | **cons**: adds `x` to the front of the list, so `1 [2 3] ::` gives `[1 2 3]` |
+| `:` | `"key" value obj :` | **set field**: adds or replaces a field, so `"a" 1 {} :` gives `{a:1}` |
+| `==` `!=` | `a b ==` | equal / not equal, for any values, including lists and objects |
+| `>` `<` `>=` `<=` | `a b >` | compares `a` with `b`, so `7 2 >` is `true` |
+| `&&` `\|\|` | `a b &&` | logical and / or |
+| `!` | `a !` | logical not |
+| `+` | `a b +` | adds two numbers, or joins two strings: `"Hello " "world" +` gives `"Hello world"` |
+| `-` | `a b -` | subtraction, so `7 2 -` gives `5` |
+| `*` | `a b *` | multiplication |
+| `/` | `a b /` | division, with decimals: `7 2 /` gives `3.5` |
+| `%` | `a b %` | remainder, so `7 2 %` gives `1` |
+
+Besides the operators, `show` is the only internal function: it prints and removes the value on top of the stack.
+
+In patterns, `#` names the rest of a list or object: `[x]#xs` matches a list with at least one element, binding the first one to `x` and the remaining ones to `xs`. (Older versions used `[x]::xs`, which is now reported as an error.)
 
 There can be a number of patterns for the stack to match previous to a function definition, or none:
 
@@ -72,23 +93,44 @@ The list of patterns you can use are as follows:
 ```
 1 matchExactConstant = ... ;
 
+// Will match anything, naming it "a"
 a matchAny = ... ;
+
+// Will match anything, without naming it
+_ matchAnyUnnamed = ... ;
 
 [] matchEmptyList = ... ;
 
-// Will match [true 2 "hello"], [[2 3 {}] 2 "hello"], etc...
+// Will match [true 2 "hello"], [[2 3 {}] 2 "hello"], etc... but only lists of exactly 3 items
 [a 2 "hello"] matchAList = ... ; 
 
 // Will match [true 2 "hello"], [[2 3 {}] 2 "hello"], [1 2 "hello" 2 3 4] where rest = [2 3 4], etc...
-[a 2 "hello"] :: rest matchOtherList = ... ; 
+[a 2 "hello"]#rest matchOtherList = ... ; 
 
 {} matchEmptyObject = ... ;
 
- // Will match {a:2 b:3}, {a:[2 3]}, etc...
+// Will match {a:2 b:3}, {a:[2 3]}, etc... Objects can have more keys than the pattern names
+// The value of the key is available as "a"
 {a} matchObjectsWithAKeyNamed_a = ... ;
+
+// Will match {a:2 b:3} with x = 2 (and also a = 2)
+{a:x} matchAndNameTheValue = ... ;
 
 // Will match object with a key "a" with value 1, which has a key "b", also any key with a true value, and at least 4 members
 {a:1 b:_ _:true _:_} matchObject = ... ; 
+
+// Will match {a:1 b:2 c:3} where rest = {b:2 c:3}
+{a}#rest matchObjectRest = ... ;
+
+// Will match quoted operators, as in [+] or [1 +]
+[+] matchQuotedPlus = ... ;
+[_ +] matchQuotedAddition = ... ;
+```
+
+Any list or object pattern can also be named as a whole with `@`, so it can be taken apart and still used complete:
+```
+// With [1 2 3]: l = [1 2 3], x = 1, xs = [2 3]
+l@[x]#xs matchNamedList = ... ;
 ```
 
 More examples:
@@ -100,11 +142,11 @@ cond then else ifte = cond . then else branch;
 
 // Check if a list is empty or not
 []      isEmpty = true ;
-[x]::xs isEmpty = false ;
+[x]#xs  isEmpty = false ;
 
 // Typical head + tail functional functions for lists
-[x]::xs head = x ;
-[x]::xs tail = xs ;
+[x]#xs head = x ;
+[x]#xs tail = xs ;
 
 // Map defined in one line
 l f map = [l isEmpty] [[]] [l head f . l tail f map ::] ifte ;
@@ -137,7 +179,7 @@ cond  then else ifte   = cond . then else branch;
 today = ... ;
 performOtherDuties = ... ;
 
-person@{name email birth}::rest sendEmailOnBirthday = 
+person@{name email birth}#rest sendEmailOnBirthday = 
         [today birth ==] 
             [ "Congrats on your bithday " name "!" + + "Congrats!" email send ] 
             [ person performOtherDuties ] 
@@ -149,7 +191,7 @@ main = {name:"John" surname:"Doe" email:"john@doe.com" birth:{day:16 month:5 yea
 If you need to show something, there is an (possibly temporary) internal function to do so:
 ```
 0 fact = 1 ;
-n fact = n n 1 - fact1 * ;
+n fact = n n 1 - fact * ;
 
 main = 5 fact show;
 ```
@@ -163,14 +205,14 @@ a b swap = b a ;
 a b drop = a   ; // alternatively "a drop = empty"
 
 []      apply = empty ; // Given we can't write '[] apply = ;' to mean the function does nothing, check 'empty' function
-[x]::xs apply = x xs apply ;
+[x]#xs  apply = x xs apply ;
 
   xs 0 quoteImpl = xs ;
 x xs n quoteImpl = x xs :: n 1 - quoteImpl ;
      n quote     = [] n quoteImpl ;
 
 []      ys compose = ys ;
-[x]::xs ys compose = x xs ys compose :: ;
+[x]#xs  ys compose = x xs ys compose :: ;
 
 /*
 //Single element implementations could be:
@@ -207,13 +249,13 @@ type List = Empty | x List Cons ; // Or Cons(x List) ?
 
 //Integrated Lists...
 // []      isEmpty = true ;
-// [x]::xs isEmpty = false ;
+// [x]#xs  isEmpty = false ;
 //
-// [x]::xs head = x ;
-// [x]::xs tail = xs ;
+// [x]#xs  head = x ;
+// [x]#xs  tail = xs ;
 //
 // []      _  map = [] ;
-// [x]::xs fn map = x fn . xs fn map :: ;
+// [x]#xs  fn map = x fn . xs fn map :: ;
 //
 //versus ADT lists:
 
