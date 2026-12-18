@@ -3,7 +3,7 @@ const util = require('util');
 // Colors only when printing to a terminal, so piped output stays plain text
 const inspect = value => util.inspect(value, false, null, process.stdout.isTTY === true)
 
-const {astGetFunction, objectFindField, position} = require('./ast');
+const {astGetFunction, objectFindField, position, typeNames, isTypeName} = require('./ast');
 const {setWhere} = require('./combinators');
 const {formatItem, formatValue, formatStack, typeName, joinAnd, countWords} = require('./format');
 const {rules, typesAccepted} = require('./rules');
@@ -256,7 +256,22 @@ const show = () => {
 
 
 // VM function
+
+// A matched value as a variable holds it: a copy, without the field name it may have had in an object
+const valueOf = item => ({type: item.type, data: copy(item.data)})
+
 function matchItem(pattern, actual, ctx) {
+    if (!matchShape(pattern, actual, ctx))
+        return false
+
+    // name@pattern: the name holds the whole value matched
+    if (pattern.bind)
+        ctx[pattern.bind] = valueOf(actual)
+
+    return true
+}
+
+function matchShape(pattern, actual, ctx) {
     switch(pattern.type) {
         case "bool":
         case "number":
@@ -269,6 +284,9 @@ function matchItem(pattern, actual, ctx) {
         case "function":
         case "operator":
             return (actual.type == pattern.type && actual.data == pattern.data)
+
+        case "typed":
+            return typeNames[pattern.data].includes(actual.type)
 
         case "variable":
             ctx[pattern.data] = actual
@@ -288,46 +306,49 @@ function matchItem(pattern, actual, ctx) {
     throw "[ERROR] at matchItem"
 }
 
+// The repeated pattern of a list or object (p... is always the last item), or null
+const repeatOf = pattern => {
+    const last = pattern.data[pattern.data.length - 1]
+    return last && last.type == "repeat" ? last.data : null
+}
+
+// Names a repeated pattern binds: a variable and/or a name@
+const repeatNames = pattern => [pattern.type == "variable" ? pattern.data : null, pattern.bind].filter(name => name)
+
+// p... : every item must match p. Each name p binds holds all the values it matched,
+// collected by "build" into a list (for lists) or an object with the same keys (for objects).
+function matchRepeat(pattern, items, ctx, build) {
+    const names = repeatNames(pattern)
+    const collected = Object.fromEntries(names.map(name => [name, []]))
+    for (const item of items) {
+        const itemCtx = {}
+        if (!matchItem(pattern, item, itemCtx))
+            return false
+        for (const name of names)
+            collected[name].push(valueOf(itemCtx[name]))
+    }
+    for (const name of names)
+        ctx[name] = build(collected[name])
+    return true
+}
+
 function matchList(pattern, actual, ctx) {
     if (pattern.type != actual.type)
         return false
-    
-    // Empty list
-    if (pattern.data.length == 0)
-        return actual.data.length == 0
 
-    // Check list
-    let hasRest = false
-    for(let i = 0; i < pattern.data.length; i++)
-    {
-        const patternItem = pattern.data[i]
+    const repeat = repeatOf(pattern)
+    const fixed = repeat ? pattern.data.slice(0, -1) : pattern.data
 
-        //Check if there is a "rest" (always the last item) as that will match the remaining items
-        if(patternItem.type == "rest") {
-            ctx[patternItem.data] = {type: "list", data: copy(actual.data.slice(i))}
-            hasRest = true
-            break
-        }
-
-        //Check if index is actually greater that stack list length
-        if( i >= actual.data.length)
-            return false
-
-        //Try to match both list elements
-        const stackItem = actual.data[i]
-            
-        if(!matchItem(patternItem, stackItem, ctx))
-            return false;
-    }
-
-    //Without a rest, the list must not have more items than the pattern
-    if(!hasRest && actual.data.length != pattern.data.length)
+    // Without p..., the list must have exactly as many items as the pattern; with it, at least as many
+    if (repeat ? actual.data.length < fixed.length : actual.data.length != fixed.length)
         return false
 
-    //Add name as this list to ctx if matched and if named
-    if("name" in pattern) {
-        ctx[pattern.name] = {type: "list", data: copy(actual.data)}
-    }
+    for (let i = 0; i < fixed.length; i++)
+        if (!matchItem(fixed[i], actual.data[i], ctx))
+            return false
+
+    if (repeat)
+        return matchRepeat(repeat, actual.data.slice(fixed.length), ctx, values => ({type: "list", data: values}))
 
     return true
 }
@@ -340,26 +361,10 @@ function matchObject(pattern, actual, ctx) {
     if (pattern.data.length == 0)
         return actual.data.length == 0
 
-    let mustHaveKeys = 0
-    for(let i = 0; i < pattern.data.length; i++)
-    {
-        const patternItem = pattern.data[i]
-        
-        //Check if there is a "rest" as that will match
-        if(patternItem.type == "rest") {
-            // Calculate rest which is all keys except explicitly named in pattern ones
-            let rest = []
-            for(const item of actual.data) {
-                if(!objectFindField(pattern, item.name))
-                    rest.push(copy(item))
-            }
+    const repeat = repeatOf(pattern)
+    const fields = repeat ? pattern.data.slice(0, -1) : pattern.data
 
-            ctx[patternItem.data] = {type: "object", data: rest}
-            break
-        }
-
-        mustHaveKeys++;
-
+    for (const patternItem of fields) {
         if(patternItem.name != "_") {
             // Find field
             const actualItem = objectFindField(actual, patternItem.name)
@@ -370,8 +375,9 @@ function matchObject(pattern, actual, ctx) {
             if(!matchItem(patternItem, actualItem, ctx))
                 return false
 
-            // Add variable to ctx
-            ctx[patternItem.name] = copy(actualItem)
+            // The key also names the value, unless it is a type name ({number:n} binds only n)
+            if (!isTypeName(patternItem.name))
+                ctx[patternItem.name] = valueOf(actualItem)
         } else {
             if(patternItem.type != "any") {
                 
@@ -388,14 +394,16 @@ function matchObject(pattern, actual, ctx) {
         }
     }
 
-    if (actual.data.length < mustHaveKeys)
+    if (actual.data.length < fields.length)
         return false
 
-    //Add name as this list to ctx if matched and if named
-    if("name" in pattern) {
-        ctx[pattern.name] = {type: "object", data: copy(actual.data)}
+    // p... : the fields not named in the pattern, each value matching p
+    if (repeat) {
+        const others = actual.data.filter(item => !objectFindField({data: fields}, item.name))
+        const build = values => ({type: "object", data: values.map((value, i) => ({name: others[i].name, ...value}))})
+        return matchRepeat(repeat, others, ctx, build)
     }
-    
+
     return true
 }
 

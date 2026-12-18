@@ -1,3 +1,3 @@
-line 2, column 17: Type error: + needs two numbers or two strings, got xs (list) and 1 (number)
-line 3, column 18: Type error: + needs two numbers or two strings, got xs (list) and 1 (number)
+line 2, column 20: Type error: + needs two numbers or two strings, got xs (list) and 1 (number)
+line 3, column 21: Type error: + needs two numbers or two strings, got xs (list) and 1 (number)
 line 4, column 18: Type error: + needs two numbers or two strings, got a (number) and "s" (string)

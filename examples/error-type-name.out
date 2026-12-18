@@ -1,0 +1,2 @@
+line 1, column 12: "number" is a type name, so it can't name a function
+line 2, column 6: Function "f": "list" is a type name, so it can't name a value

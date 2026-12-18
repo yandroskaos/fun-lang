@@ -6,7 +6,7 @@ x call = x . ;
 a empty = a ;
 
 []     apply = empty ;
-[x]#xs apply = [x] . xs apply ;
+[x xs...] apply = [x] . xs apply ;
 
 [x] first = x ;
 

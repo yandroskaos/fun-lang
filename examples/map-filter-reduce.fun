@@ -2,13 +2,13 @@ true  then else branch = then . ;
 false then else branch = else . ;
 
 []      _  map = [] ;
-[x]#xs fn map = x fn . xs fn map :: ;
+[x xs...] fn map = x fn . xs fn map :: ;
 
 []      _  filter = [] ;
-[x]#xs fn filter = x fn . [x xs fn filter ::] [xs fn filter] branch ;
+[x xs...] fn filter = x fn . [x xs fn filter ::] [xs fn filter] branch ;
 
 []      v _  reduce = v ;
-[x]#xs v fn reduce = xs v x fn . fn reduce ;
+[x xs...] v fn reduce = xs v x fn . fn reduce ;
 
 makeBigger  = 10 * ;
 bigEnough   = 50 > ;

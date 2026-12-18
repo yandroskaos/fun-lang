@@ -3,7 +3,7 @@
 //
 // What is known:
 //   - literals have their type, [...] is a list, {...} an object, 'name a function
-//   - pattern variables have the type their pattern gives: [x]#xs makes xs a list, {a:1} makes a a number
+//   - pattern variables have the type their pattern gives: n@number makes n a number, [x xs...] makes xs a list, {a:1} makes a a number
 //   - operators and show follow rules.js, the same rules the runtime checks use
 //   - "main" starts with an empty stack (unless something else calls it)
 // What is not known, so the simulation forgets the stack and goes on:
@@ -13,23 +13,38 @@
 
 const {rules, typesAccepted, resultType} = require('./rules')
 const {formatItem, typeName, joinAnd, countWords} = require('./format')
-const {astGetFunction, position} = require('./ast')
+const {astGetFunction, position, typeNames, isTypeName} = require('./ast')
 
 const knownTypes = ["number", "string", "bool", "list", "object", "function", "operator"]
 
-// Type a pattern guarantees for the value it matches, or null (variables and "_" match anything)
-const patternType = pattern => knownTypes.includes(pattern.type) ? pattern.type : null
+// Type a pattern guarantees for the value it matches, or null (variables and "_" match anything).
+// The type name "function" also matches operators: its type is "function", which fits both.
+const patternType = pattern =>
+    pattern.type == "typed" ? typeNames[pattern.data][0] :
+    knownTypes.includes(pattern.type) ? pattern.type : null
+
+// Does a value of type "actual" fit where type "expected" is required?
+const fits = (expected, actual) => expected == actual || (expected == "function" && actual == "operator")
 
 // Types of the variables a definition's patterns bind
 function bindPatterns(patterns, vars, parentType = null) {
     for (const pattern of patterns) {
-        // Named lists and objects (l@[...]) and object fields ({a:1}): the name has the type of what it matches
-        if ("name" in pattern && pattern.name != "_")
+        // p... : each name p binds holds all the values it matched, in a list (or object) like the parent
+        if (pattern.type == "repeat") {
+            const inner = pattern.data
+            if (inner.type == "variable")
+                vars[inner.data] = parentType
+            if (inner.bind)
+                vars[inner.bind] = parentType
+            continue
+        }
+        // Object keys ({a:1}) and name@ (l@[...], n@number): the name has the type of what it matches
+        if ("name" in pattern && pattern.name != "_" && !isTypeName(pattern.name))
             vars[pattern.name] = patternType(pattern)
+        if (pattern.bind)
+            vars[pattern.bind] = patternType(pattern)
         if (pattern.type == "variable")
             vars[pattern.data] = null
-        if (pattern.type == "rest")
-            vars[pattern.data] = parentType
         if (pattern.type == "list" || pattern.type == "object")
             bindPatterns(pattern.data, vars, pattern.type)
     }
@@ -103,7 +118,7 @@ function checkTypes(ast) {
             }
             const expected = patternType(patterns[i])
             const actual = items[index].type
-            if (expected && actual && expected != actual)
+            if (expected && actual && !fits(expected, actual))
                 return false
         }
         return true

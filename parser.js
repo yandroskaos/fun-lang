@@ -33,23 +33,6 @@ const parseString = str => str.slice(1, str.length-1)
 
 const prune = list => list.length == 1 ? list[0] : list
 
-const merge = type => list => {
-    const [a, b, c] = list
-
-    const hasName = !Array.isArray(a)
-
-    let name = hasName ? a.data : undefined
-    let body = hasName ? b : a
-    let rest = hasName ? c : b
-
-    const hasRest = rest != undefined
-
-    if(hasRest)
-        body.push(rest)
-
-    return hasName ? {name, type, data:body} : {type, data:body}
-}
-
 const toField = list => {
     let [name, value] = list
 
@@ -91,7 +74,7 @@ const expr              = rule.make()
 const pattern_placeholder  = rule.make()
 const pattern_basic        = rule.make()
 const pattern_name         = rule.make()
-const pattern_rest         = rule.make()
+const pattern_repeat       = rule.make()
 const pattern_list         = rule.make()
 const pattern_field        = rule.make()
 const pattern_object       = rule.make()
@@ -127,16 +110,20 @@ rule.set(expr_field,  sequence(match("ID"), ignore(":"), expr),              toF
 rule.set(expr_object, aggregate_expr("{", expr_field,"}"),                   compose(prune, toExpr("object"))       );
 rule.set(expr,        choice(expr_basic, expr_list, expr_object)                                                    );
 
-const aggregate_pattern = (open, body, close) => sequence(optional(pattern_name), ignore(open), star(body), ignore(close), optional(pattern_rest))
+const aggregate_pattern = (open, body, close) => sequence(ignore(open), star(choice(pattern_repeat, body)), ignore(close))
 
-rule.set(pattern_placeholder,  match("_"),                                                                          () => ({type:"any"})           );
-rule.set(pattern_basic,        choice(pattern_placeholder, expr_basic)                                                                             );
-rule.set(pattern_name,         sequence(match("ID"), ignore("@")),                                                  compose(prune, toExpr("name")) );
-rule.set(pattern_rest,         sequence(ignore("#"), match("ID")),                                                  compose(prune, toExpr("rest")) );
-rule.set(pattern_list,         aggregate_pattern("[", pattern, "]"),                                                merge("list")                  );
-rule.set(pattern_field,        sequence(choice(match("ID"), match("_")), optional(sequence(ignore(":"), pattern))), toField                        );
-rule.set(pattern_object,       aggregate_pattern("{", pattern_field, "}"),                                          merge("object")                );
-rule.set(pattern,              choice(pattern_list, pattern_object, pattern_basic)                                                                 );
+// "name@pattern" binds the whole value matched by the pattern to "name"
+const bindName = list => list.length == 2 ? Object.assign(list[1], {bind: list[0].data}) : list[0]
+
+rule.set(pattern_placeholder,  match("_"),                                                                          () => ({type:"any"})             );
+rule.set(pattern_basic,        choice(pattern_placeholder, expr_basic)                                                                               );
+rule.set(pattern_name,         sequence(match("ID"), ignore("@")),                                                  compose(prune, toExpr("name"))   );
+// "p..." matches all the remaining items (or fields) of a list (or object), each one matching p
+rule.set(pattern_repeat,       sequence(pattern, ignore("...")),                                                    compose(prune, toExpr("repeat")) );
+rule.set(pattern_list,         aggregate_pattern("[", pattern, "]"),                                                compose(prune, toExpr("list"))   );
+rule.set(pattern_field,        sequence(choice(match("ID"), match("_")), optional(sequence(ignore(":"), pattern))), toField                          );
+rule.set(pattern_object,       aggregate_pattern("{", pattern_field, "}"),                                          compose(prune, toExpr("object")) );
+rule.set(pattern,              sequence(optional(pattern_name), choice(pattern_list, pattern_object, pattern_basic)), bindName                       );
 
 rule.set(function_pattern,     sequence(notAt(sequence(match("ID"), ignore("="))), pattern),                prune      );
 rule.set(function_body,        sequence(plus(expr), ignore(";")),                                           prune      );

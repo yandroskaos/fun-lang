@@ -3,7 +3,7 @@
 // 1. Every examples/NAME.fun is run and its output compared with examples/NAME.out.
 //    Examples whose name starts with "error-" must fail (exit code 1); the rest must succeed.
 // 2. Every complete program in README.md (a code block that defines "main" and has no "..."
-//    placeholders, outside the TODO section) must run without errors.
+//    placeholders, written on their own as in "= ... ;", outside the TODO section) must run without errors.
 
 const fs = require('fs');
 const os = require('os');
@@ -53,7 +53,7 @@ for (const file of fs.readdirSync(examplesDir).filter(f => f.endsWith('.fun')).s
 // 2. Programs in the README
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replace(/\r\n/g, '\n').split('\n## TODO')[0];
 const blocks = [...readme.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map(m => m[1]);
-const programs = blocks.filter(code => /^main\s*=/m.test(code) && !code.includes('...'));
+const programs = blocks.filter(code => /^main\s*=/m.test(code) && !/(^|\s)\.\.\.(\s|$)/m.test(code));
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fun-lang-test-'));
 programs.forEach((code, i) => {

@@ -10,13 +10,13 @@ true  then else branch = then . ;
 false then else branch = else . ;
 
 []      _  map = [] ;
-[x]#xs  fn map = x fn . xs fn map :: ;
+[x xs...]  fn map = x fn . xs fn map :: ;
 
 []      _  filter = [] ;
-[x]#xs  fn filter = x fn . [x xs fn filter ::] [xs fn filter] branch ;
+[x xs...]  fn filter = x fn . [x xs fn filter ::] [xs fn filter] branch ;
 
 []      v _  reduce = v ;
-[x]#xs  v fn reduce = xs v x fn . fn reduce ;
+[x xs...]  v fn reduce = xs v x fn . fn reduce ;
 
 makeBigger  = 10 * ;
 bigEnough   = 50 > ;
@@ -39,7 +39,7 @@ The composite types are lists and objects (javascript style, but only data)
 Another example:
 ```
 []      _  map = [] ;
-[x]#xs  fn map = x fn . xs fn map :: ;
+[x xs...]  fn map = x fn . xs fn map :: ;
 
 {}      _  map = {} ;
 {v l r} fn map = "v" v fn . "l" l fn map "r" r fn map {} : : : ;
@@ -75,7 +75,7 @@ Operators check their values: `+` needs two numbers or two strings, `-`, `*`, `/
 
 Errors are found in two ways:
 
-- **Before running**, every definition is simulated with types instead of values. The types of literals are known, and so are the types patterns give their variables: `[x]#xs` makes `xs` a list. So `"a = " 1 +`, `[x]#xs f = xs 1 + ;`, a call such as `5 [1] [2] branch` that no definition of `branch` can match, or `main = 5 + ;` (`main` starts with an empty stack) are reported before anything runs. After a call to one of your functions, or after `.`, what is on the stack is not known, so the simulation forgets it: only errors that would certainly happen are reported. Lists are code too, so a list such as `["a" 1 +]` is checked even if it is only used as data.
+- **Before running**, every definition is simulated with types instead of values. The types of literals are known, and so are the types patterns give their variables: `n@number` makes `n` a number and `[x xs...]` makes `xs` a list. So `"a = " 1 +`, `[x xs...] f = xs 1 + ;`, a call such as `5 [1] [2] branch` that no definition of `branch` can match, or `main = 5 + ;` (`main` starts with an empty stack) are reported before anything runs. After a call to one of your functions, or after `.`, what is on the stack is not known, so the simulation forgets it: only errors that would certainly happen are reported. Lists are code too, so a list such as `["a" 1 +]` is checked even if it is only used as data.
 - **When running**, the same rules are checked on the actual values, which catches the rest: in `x run = x . ;`, only the caller decides what `x` is. These errors also show the stack:
 
 ```
@@ -85,7 +85,7 @@ Stack: 5
 
 Besides the operators, `show` is the only internal function: it prints and removes the value on top of the stack. Values are printed as they are written in __fun__, such as `[1 "two" [true]]`, `{name:"Ann" tags:[1 2]}` or `'sq` for a function, so they can be pasted back into a program. If anything is left on the stack when the program ends, it is printed from bottom to top, as in `Stack: 1 [2] {a:1}`.
 
-In patterns, `#` names the rest of a list or object: `[x]#xs` matches a list with at least one element, binding the first one to `x` and the remaining ones to `xs`. (Older versions used `[x]::xs`, which is now reported as an error.)
+In patterns, `...` matches the rest of a list or object: `[x xs...]` matches a list with at least one element, binding the first one to `x` and the remaining ones to `xs`.
 
 There can be a number of patterns for the stack to match previous to a function definition, or none:
 
@@ -119,7 +119,14 @@ _ matchAnyUnnamed = ... ;
 [a 2 "hello"] matchAList = ... ; 
 
 // Will match [true 2 "hello"], [[2 3 {}] 2 "hello"], [1 2 "hello" 2 3 4] where rest = [2 3 4], etc...
-[a 2 "hello"]#rest matchOtherList = ... ; 
+[a 2 "hello" rest...] matchOtherList = ... ; 
+
+// Will match any value of a type: number, string, boolean, list, object or function
+// (function matches function values, as in 'map, and operators, as in [+] taken out of a list)
+number matchAnyNumber = ... ;
+
+// Will match [], [1], [1 2 3]... but not [1 "a"]: every item must be a number
+[number...] matchListOfNumbers = ... ;
 
 {} matchEmptyObject = ... ;
 
@@ -134,7 +141,10 @@ _ matchAnyUnnamed = ... ;
 {a:1 b:_ _:true _:_} matchObject = ... ; 
 
 // Will match {a:1 b:2 c:3} where rest = {b:2 c:3}
-{a}#rest matchObjectRest = ... ;
+{a rest...} matchObjectRest = ... ;
+
+// Will match {name:"Ann" x:1 y:2}: every key other than name must have a number
+{name:string number...} matchObjectOfNumbers = ... ;
 
 // Will match quoted operators, as in [+] or [1 +]
 [+] matchQuotedPlus = ... ;
@@ -145,11 +155,28 @@ _ matchAnyUnnamed = ... ;
 'map   matchMapValue = ... ;
 ```
 
-Any list or object pattern can also be named as a whole with `@`, so it can be taken apart and still used complete:
+Any pattern can also be named as a whole with `@`, so it can be checked or taken apart and still used complete:
 ```
 // With [1 2 3]: l = [1 2 3], x = 1, xs = [2 3]
-l@[x]#xs matchNamedList = ... ;
+l@[x xs...] matchNamedList = ... ;
+
+// n is a number
+n@number matchNamedNumber = ... ;
 ```
+
+`p...` matches all the remaining items of a list, or the remaining fields of an object, each one matching `p`. It goes on the last item only, and `p` is a single item: a name, `_`, a type, a literal, or one of those named with `@`. A name inside `p` holds all the values it matched: a list for a list, an object with the same keys for an object.
+```
+// With [1 2 3]: x = 1, rest = [2 3]
+[x rest...] withRest = ... ;
+
+// With ["a" 1 2]: x = "a", ns = [1 2]; doesn't match ["a" 1 "b"]
+[x ns@number...] withNumbers = ... ;
+
+// At least one item, without naming the others
+[x _...] atLeastOne = ... ;
+```
+
+The type names `number`, `string`, `boolean`, `list`, `object` and `function` are reserved: they can't name a function or a value. A key with a type name, as in `{number:n}`, binds only `n`.
 
 ## Names
 
@@ -158,7 +185,7 @@ A definition has the form `patterns name = body ;`. A function can have several 
 There are two kinds of names:
 
 - **Functions are global.** Every function can be used from anywhere in the program, whatever the order of the definitions. Functions can't be nested.
-- **Variables are local** to a single definition. They are bound by its patterns (plain names, `#rest`, `name@`, and the keys named in object patterns) and exist only in that definition's body: not in the other definitions of the same function, nor in the functions it calls. A name can only be bound once in a definition's patterns.
+- **Variables are local** to a single definition. They are bound by its patterns (plain names, `rest...`, `name@`, and the keys named in object patterns) and exist only in that definition's body: not in the other definitions of the same function, nor in the functions it calls. A name can only be bound once in a definition's patterns.
 
 What a name means depends on where it is written:
 
@@ -204,11 +231,11 @@ cond then else ifte = cond . then else branch;
 
 // Check if a list is empty or not
 []      isEmpty = true ;
-[x]#xs  isEmpty = false ;
+[x xs...]  isEmpty = false ;
 
 // Typical head + tail functional functions for lists
-[x]#xs head = x ;
-[x]#xs tail = xs ;
+[x xs...] head = x ;
+[x xs...] tail = xs ;
 
 // Map defined in one line
 l f map = [l isEmpty] [[]] [l head f . l tail f map ::] ifte ;
@@ -241,7 +268,7 @@ cond  then else ifte   = cond . then else branch;
 today = ... ;
 performOtherDuties = ... ;
 
-person@{name email birth}#rest sendEmailOnBirthday = 
+person@{name email birth rest...} sendEmailOnBirthday = 
         [today birth ==] 
             [ "Congrats on your bithday " name "!" + + "Congrats!" email send ] 
             [ person performOtherDuties ] 
@@ -267,14 +294,14 @@ a b swap = b a ;
 a b drop = a   ; // alternatively "a drop = empty"
 
 []      apply = empty ; // Given we can't write '[] apply = ;' to mean the function does nothing, check 'empty' function
-[x]#xs  apply = [x] . xs apply ;
+[x xs...]  apply = [x] . xs apply ;
 
   xs 0 quoteImpl = xs ;
 x xs n quoteImpl = x xs :: n 1 - quoteImpl ;
      n quote     = [] n quoteImpl ;
 
 []      ys compose = ys ;
-[x]#xs  ys compose = x xs ys compose :: ;
+[x xs...]  ys compose = x xs ys compose :: ;
 
 /*
 //Single element implementations could be:
@@ -311,13 +338,13 @@ type List = Empty | x List Cons ; // Or Cons(x List) ?
 
 //Integrated Lists...
 // []      isEmpty = true ;
-// [x]#xs  isEmpty = false ;
+// [x xs...]  isEmpty = false ;
 //
-// [x]#xs  head = x ;
-// [x]#xs  tail = xs ;
+// [x xs...]  head = x ;
+// [x xs...]  tail = xs ;
 //
 // []      _  map = [] ;
-// [x]#xs  fn map = x fn . xs fn map :: ;
+// [x xs...]  fn map = x fn . xs fn map :: ;
 //
 //versus ADT lists:
 

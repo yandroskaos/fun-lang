@@ -1,54 +1,34 @@
-const {astFunctionExists, position} = require('./ast');
+const {astFunctionExists, isTypeName, position} = require('./ast');
 const {checkTypes} = require('./typecheck');
 
-const patternsWalkSymbols = patterns => {
-    return patterns.reduce( (symbols, pattern) => {
-        return symbols.concat(patternGetSymbols(pattern))
-    }, []);
-}
-
+// The names a pattern binds, with the node that binds each one:
+//   - plain names ("symbol" before names are processed, "variable" after), except type names
+//   - name@ before any pattern
+//   - object keys, which also name their value ({a} and {a:x} both bind a), except "_" and type names
 const patternGetSymbols = pattern => {
     let symbols = []
 
-    if("name" in pattern)
+    if ("name" in pattern && pattern.name != "_" && !isTypeName(pattern.name))
         symbols.push({name: pattern.name, node: pattern})
 
-    // "symbol" before names are processed, "variable" after
-    if (pattern.type == "symbol" || pattern.type == "variable")
+    if (pattern.bind)
+        symbols.push({name: pattern.bind, node: pattern})
+
+    if ((pattern.type == "symbol" || pattern.type == "variable") && !isTypeName(pattern.data))
         symbols.push({name: pattern.data, node: pattern})
 
-    if (pattern.type == "rest")
-        symbols.push({name: pattern.data, node: pattern})
+    if (pattern.type == "repeat")
+        symbols = symbols.concat(patternGetSymbols(pattern.data))
 
     if (pattern.type == "list" || pattern.type == "object")
-        symbols = symbols.concat(patternsWalkSymbols(pattern.data));
+        symbols = symbols.concat(patternsWalkSymbols(pattern.data))
 
     return symbols;
 }
 
+const patternsWalkSymbols = patterns => patterns.flatMap(patternGetSymbols)
 
-const patternsContainSymbol = (patterns, symbol) => {
-    return patterns.reduce( (result, pattern) => {
-        return result || patternHasSymbol(pattern, symbol)
-    }, false);
-}
-
-const patternHasSymbol = (pattern, symbol) => {
-    if("name" in pattern)
-        if (pattern.name == symbol)
-            return true;
-
-    if (pattern.type == "symbol")
-        return pattern.data == symbol;
-
-    if (pattern.type == "rest")
-        return pattern.data == symbol;
-
-    if (pattern.type == "list" || pattern.type == "object")
-        return patternsContainSymbol(pattern.data, symbol);
-
-    return false;
-}
+const patternsContainSymbol = (patterns, symbol) => patternsWalkSymbols(patterns).some(s => s.name == symbol)
 
 const functionProcessBodySymbols = (patterns, expr) => {
     if (expr.type == "symbol") {
@@ -56,22 +36,27 @@ const functionProcessBodySymbols = (patterns, expr) => {
         expr.type = patternsContainSymbol(patterns, expr.data) ? "variable" : "function" ;
 
     } else if (expr.type == "list" || expr.type == "object") {
-        
+
         for(const item of expr.data)
             functionProcessBodySymbols(patterns, item)
     }
 }
 
 // In patterns, a bare name is always a variable, even if a function has the same name,
+// a type name matches any value of that type ("number", "n@number", "[number...]"),
 // and 'name matches the function "name"
 const functionProcessPatternsSymbols = (ast, expr) => {
     if (expr.type == "symbol") {
 
-        expr.type = "variable";
+        expr.type = isTypeName(expr.data) ? "typed" : "variable";
 
     } else if (expr.type == "funcref") {
 
         expr.type = "function";
+
+    } else if (expr.type == "repeat") {
+
+        functionProcessPatternsSymbols(ast, expr.data)
 
     } else if (expr.type == "list" || expr.type == "object") {
 
@@ -83,6 +68,7 @@ const functionProcessPatternsSymbols = (ast, expr) => {
 // Every 'name, in patterns or bodies, must refer to a function that exists
 const exprsCollectFuncrefs = exprs => exprs.flatMap(expr =>
     expr.type == "funcref" ? [expr] :
+    expr.type == "repeat" ? exprsCollectFuncrefs([expr.data]) :
     (expr.type == "list" || expr.type == "object") ? exprsCollectFuncrefs(expr.data) : [])
 
 const astVerifyFuncrefs = ast => {
@@ -116,8 +102,6 @@ const astVerifyFunctionPatterns = ast => {
     for (const fn of ast.fns) {
         const seen = new Set()
         for (const {name, node} of patternsWalkSymbols(fn.patterns)) {
-            if (name == "_")
-                continue
             if (seen.has(name)) {
                 console.log(`${position(node)}Symbol "${name}" in function "${fn.name}" is defined more than once in function pattern`)
                 failure = true;
@@ -131,36 +115,54 @@ const astVerifyFunctionPatterns = ast => {
 
 const isComposite = pattern => pattern.type == "list" || pattern.type == "object"
 
-// True if "::" directly follows a list or object pattern, at any depth: the shape of the old rest syntax.
-// A "::" elsewhere, such as "[::]", is a real operator pattern matching a quoted cons.
-// Returns the "::" node, or undefined.
-const patternsFindOldRestSyntax = patterns => {
-    for (let i = 0; i < patterns.length; i++) {
-        const pattern = patterns[i]
-        if (pattern.type == "operator" && pattern.data == "::" && i > 0 && isComposite(patterns[i - 1]))
-            return pattern
-        if (isComposite(pattern)) {
-            const found = patternsFindOldRestSyntax(pattern.data)
-            if (found)
-                return found
-        }
+// Visits every pattern at any depth, with the list of patterns it is part of
+const patternsWalk = (patterns, visit) => {
+    for (const pattern of patterns) {
+        visit(pattern, patterns)
+        if (pattern.type == "repeat")
+            patternsWalk([pattern.data], visit)
+        if (isComposite(pattern))
+            patternsWalk(pattern.data, visit)
     }
 }
 
-// "::" was the old syntax for the rest of a list in patterns ("[x]::xs"), now it is "[x]#xs".
-// Without this check, "::" is silently parsed as an operator pattern that never matches.
-const astVerifyNoConsInPatterns = ast => {
+// Runs a check on every function, printing each message it returns; true if there were none
+const verifyEach = (ast, checkFunction) => {
     let failure = false
     for (const fn of ast.fns) {
-        const cons = patternsFindOldRestSyntax(fn.patterns)
-        if (cons) {
-            console.log(`${position(cons)}Function "${fn.name}" uses "::" in its patterns. To match the rest of a list, use "#", as in "[x]#xs"`)
-            failure = true;
+        for (const message of checkFunction(fn)) {
+            console.log(message)
+            failure = true
         }
     }
-
-    return !failure;
+    return !failure
 }
+
+// "p..." goes on the last item of a list or object, and p is a single item (not a list or object)
+const astVerifyRepeats = ast => verifyEach(ast, fn => {
+    const messages = []
+    patternsWalk(fn.patterns, (pattern, siblings) => {
+        if (pattern.type != "repeat")
+            return
+        if (siblings[siblings.length - 1] != pattern)
+            messages.push(`${position(pattern)}Function "${fn.name}": "..." can only go on the last item of a list or object pattern`)
+        else if (isComposite(pattern.data))
+            messages.push(`${position(pattern)}Function "${fn.name}": "..." can only repeat a single item, such as "rest...", "number..." or "n@number...", not a list or object`)
+    })
+    return messages
+})
+
+// Type names are reserved: they can't name a function or a value
+const astVerifyTypeNames = ast => verifyEach(ast, fn => {
+    const messages = []
+    if (isTypeName(fn.name))
+        messages.push(`${position(fn.body[0])}"${fn.name}" is a type name, so it can't name a function`)
+    patternsWalk(fn.patterns, pattern => {
+        if (pattern.bind && isTypeName(pattern.bind))
+            messages.push(`${position(pattern)}Function "${fn.name}": "${pattern.bind}" is a type name, so it can't name a value`)
+    })
+    return messages
+})
 
 // Function names called in a body, at any depth (also inside quotations, which run later)
 const exprsCollectCalls = exprs => exprs.flatMap(expr =>
@@ -192,16 +194,20 @@ function check(ast) {
     //We substitute every symbol in body either as variable or function
     astProcessSymbols(ast);
 
-    //Verify that patterns do not use the old "::" rest syntax
-    if(!astVerifyNoConsInPatterns(ast))
+    //Verify that type names are not used as names
+    if(!astVerifyTypeNames(ast))
+        return false;
+
+    //Verify that "..." is used only where it can be
+    if(!astVerifyRepeats(ast))
         return false;
 
     //Verify that symbols in patterns are not defined multiple times
-    if(!astVerifyFunctionPatterns(ast)) 
+    if(!astVerifyFunctionPatterns(ast))
         return false;
-    
+
     //Verify that every symbol classified as function is indeed defined
-    if(!astVerifyFunctionBodies(ast)) 
+    if(!astVerifyFunctionBodies(ast))
         return false;
 
     //Verify "main" entry point is defined
