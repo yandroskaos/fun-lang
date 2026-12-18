@@ -13,3 +13,4 @@ test/*.log
 test*.js
 !examples/*.fun
 !test.js
+!design/*.fun

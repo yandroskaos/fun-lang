@@ -1,0 +1,87 @@
+# Redesign sketches
+
+Exploration on the `redesign` branch. The `.fun` files here are **sketches**: nothing runs them yet. They exist to compare how each decision reads.
+
+## Common ground (in every sketch)
+
+- **Literals, one per type:** `5`, `"hi"`, `true`, `[1 2]`, `{a=1}`, and function literals `(x => x x *)`.
+- **The founding item is `name:type=value`**, and every part is optional. A bare name is a name, and a bare literal or structure is a value. `:` only introduces types and `=` only introduces values, so type names aren't reserved.
+- **One arrow, `=>`,** for definitions (`n fact => ...`), function literals and function types.
+- **The most specific definition runs**, whatever the order. If two definitions can't be compared but could match the same values, that's an error before running.
+- **Types:**
+  - `number`, `string`, `boolean`, `list`, `object`, `function`, `any`, `void`
+  - `[t...]` for a list of t, `[t u]` for a tuple, `{k:t}` for a record, `(S => T)` for a function
+  - lowercase names in a type are single values, capitalized names are parts of the stack
+
+## Leaning towards
+
+These read best so far. None of them is final.
+
+- **Lists are data, and only `( ... => ... )` runs.** Lists can then be **builders**: `[1 2 +]` builds `[3]`, and `...` in a body spreads a list, mirroring the patterns. Objects work the same way: `{v= v fn .  l= l fn map}`. See `2-code-or-data.fun` and `4-list-builder.fun`.
+- **A function is one name, with at most one type, and a set of clauses.** Every form adds to it: `'fact : type ;`, `0 fact => 1 ;`, `'fact = (0 => 1 | n => ...) ;`. These are equivalent. See `5-functions.fun`.
+- **`fact` is the call, and `'fact` is the function value.** So the whole-function type goes on `'fact`, and in a head `fact:number` types what the call leaves. `(u t)` means several values, and `void` (or `()`) means none.
+- **`rec` is the function literal it's in.** It behaves like a function name: `rec` calls it and `'rec` pushes it.
+- **Function literals can have several clauses**, `(0 => 1 | n => ...)`, and the most specific one runs. That replaces `if` in many places.
+
+## Founding principle: types are optional
+
+The core language is untyped: everything must work at runtime with all type information removed (`swap`, `map`, `fact`, literals, `rec`, builders). `:` plays two roles:
+
+1. **Declarations and result types are promises.** This covers `'map : …`, `xs fn map:[b...] ;` and `fact:number`. Removing them never changes what a program does, only what is checked.
+2. **A type in an input pattern is a matcher.** `n:number twice` and `s:string twice` choose the clause by type, just as `0 fact` chooses by value. Removing it changes the program, in the same way that removing the `0` would.
+
+Rules that follow from this:
+- **Most-specific matching uses only runtime values and their outer types**, never type variables or declarations.
+- **The checker only rejects programs.** It never makes one run, and an untyped program is never rejected for lacking types.
+- **Type variables (`a`, `b`, `S`, `T`) exist only before running.** At runtime, `[x:a xs:a...]` behaves like `[x xs...]`. "All items have the same type" is checked only before running.
+
+## Two notations for types, and both are needed
+
+| | Value (the code) | Type |
+|---|---|---|
+| **Named, in clauses** | `xs fn map => body ;` | `xs:[a...] fn:(a => b) map:[b...] ;` (a head without a body) |
+| **As a literal** | `'map = (xs fn => body) ;` | `'map : ([a...] (a => b) => [b...]) ;` |
+
+One converts mechanically into the other: drop the value names, and move the result after `=>`. Literals need the second notation: a parameter that holds a function (`fn:(a => b)`) has no head, and an anonymous literal is typed with the item form without a name: `:(number => number)=(x => x 1 +)`.
+
+## Open questions
+
+| | Question | Where |
+|---|---|---|
+| 1 | One type per name: is a second `'fact : ...` an error, or another overload, a type for a group of clauses? | `5-functions.fun`, `3-types.fun` (B) |
+| 2 | When both the clause types (`fact:number`) and the whole-function type exist, are they checked against each other? | `5-functions.fun` |
+| 3 | Operators as values: `'+`? Today they can't be quoted, and builders need it. | `4-list-builder.fun` (corner 2) |
+| 4 | Building a list with a builder isn't a tail call. Is that acceptable, given that `::` isn't one either? | `4-list-builder.fun` (corner 4) |
+
+## Threads to keep thinking about
+
+- **Equality in patterns.** `n n range` would need a repeated name to mean "the same value". It's useful, but it's a new kind of pattern. Guards (`?[...]`) or clauses with conditions may cover it.
+- **Clauses that differ only in type, and specificity.** Is `n:number` more specific than `x`? Yes. Is `[x:number...]` more specific than `[x xs...]`? They aren't comparable: one requires numbers, the other at least one item. Both match `[1 2]`, so they're ambiguous. We need clear rules for structures.
+- **Closures.** `n adder => (x => x n +)` puts `n` in when `adder` runs, as quotations do today. What about a variable whose value is a function inside a literal: is it data or a call? With "variables push", it's data, so `(=> f .)` calls it.
+- **Types worked out for untyped code.** Inputs come from the patterns, and results from simulating the body. Recursion needs a starting guess, or a declared type to stop it.
+- **Equality of functions.** Is `(x => x) (x => x) ==` true? Comparing code is fragile. Probably only the same named function, or never.
+- **The `:` operator** (set a field) is no longer needed once objects are builders. `::` might go too, since `[x xs...]` builds the list.
+- **How deep a type matcher goes.** If a type in an input pattern is a matcher, but only its outer type is checked at runtime, then `xs:[number...] f` and `xs:[string...] f` both just mean "a list" when running. Those two clauses are ambiguous, which is an error before running. To choose by the items, write a value pattern, `xs=[:number...]`, which checks every item. Is that clear enough, or does it surprise?
+- **Errors inside builders.** A position plus the stack works today. Inside a builder, the error should also say which builder is open.
+
+## A type per definition, before running
+
+With a type per definition (option B), the definition that runs brings its own type, so `map` can work over lists, objects and functions, each with its own type. Static analysis can follow the same idea:
+
+- **Checking a definition** is local: its body against its own type, as `->` does now.
+- **At a call**, the checker picks the definitions that could run, using the same "most specific" rule as at runtime, applied to the known types instead of values:
+  - **One candidate:** its result type, exactly.
+  - **Several:** for example, if `xs` is only known to be a list, both `[] _ map` and `[x xs...] fn map` could run. The result is the union of their results: `[]` or `[b...]`, which is just `[b...]`, because `[]` is a `[b...]`.
+  - **None:** an error before running, for example "no definition of map takes a number".
+  - **Inputs not known:** the union of every result, or simply not known.
+- **Results that really differ**, such as a number from one definition and a string from another, give a union, "number or string". Following today's rule, only errors that would happen with every possibility are reported.
+
+This needs:
+- subtyping between literal and structural types: `0` is a `number`, `[]` is a `[a...]`
+- unions
+- type variables resolved per candidate
+- rows
+
+It's overload resolution, as in Julia, done on the simulated stack. That's real work, but it's the same algorithm that runs at runtime, which keeps the two consistent.
+
+When a definition has no type, its inputs come from its patterns and its result is worked out from its body. Types stay optional.
