@@ -131,25 +131,57 @@ _ matchAnyUnnamed = ... ;
 'map   matchMapValue = ... ;
 ```
 
-In patterns, a bare name is always a variable, even if a function with the same name exists: `id foo = ... ;` matches anything and calls it `id`. To match a function, quote its name with `'`, as in `'map` or `['map]`.
-
 Any list or object pattern can also be named as a whole with `@`, so it can be taken apart and still used complete:
 ```
 // With [1 2 3]: l = [1 2 3], x = 1, xs = [2 3]
 l@[x]#xs matchNamedList = ... ;
 ```
 
-Functions are values too. In a function body, `'name` puts the function `name` on the stack without calling it, and only the apply operator `.` calls it. A variable always pushes its value, so functions can be passed around, stored and moved with `swap`, `dup` and the like without being called. Inside a quotation the value is used as code, so `[x] .` runs `x`:
+## Names
+
+A definition has the form `patterns name = body ;`. A function can have several definitions: when it is called, they are tried in the order they are written, and the first one whose patterns match the top of the stack runs. The last pattern is compared with the top of the stack, the one before it with the value below, and so on; the matched values are removed from the stack. A definition with no patterns, such as `numbers = [ 3 4 6 10 4 11 ] ;`, always matches.
+
+There are two kinds of names:
+
+- **Functions are global.** Every function can be used from anywhere in the program, whatever the order of the definitions. Functions can't be nested.
+- **Variables are local** to a single definition. They are bound by its patterns (plain names, `#rest`, `name@`, and the keys named in object patterns) and exist only in that definition's body: not in the other definitions of the same function, nor in the functions it calls. A name can only be bound once in a definition's patterns.
+
+What a name means depends on where it is written:
+
+| | In a pattern | In a body |
+|---|---|---|
+| `name` | a variable: matches anything and binds it | if a pattern of the definition binds `name`, pushes its value; otherwise calls the function `name` |
+| `'name` | matches the function `name`: a function value at the top of the stack, or a quoted call inside a list, as in `['map]` | pushes the function `name` as a value, without calling it |
+
+More precisely:
+
+- **A variable always pushes its value**, also when the value is a function: only the apply operator `.` calls it. So functions can be passed around and moved with `swap`, `dup` and the like without being called.
+- **A variable hides a function with the same name** in the body of its definition. `'name` always refers to the function, so `'name .` still calls it.
+- **Inside a quotation**, the code runs only when the quotation is applied with `.`. There, a bare function name is a call and `'name` pushes the function, as anywhere else in a body. A variable is replaced by its value when the definition runs, and the value is used as code: `[x] .` calls `x` if it holds a function, and pushes it otherwise. Because the value is put in when the definition runs, a quotation keeps it even when passed to other functions, as `[x xs fn filter ::]` does in `filter`.
+- **Operators are not names.** `+`, `.`, `::` and the rest always run when they appear in a body, and can't be quoted with `'`. In a pattern an operator matches that same operator, usually inside a list, as in `[+]`.
+- **Errors are reported before running.** A name in a body that is neither a variable of its definition nor a function, also inside a quotation, or a `'name` that is not a function, stops the program with an error.
+
+For example:
 ```
 x sq   = x x * ;
 x y swap = y x ;
 x call = x . ;
+x runQuoted = [x] . ;
 
-main = 3 'sq call show      // 9
-       'sq 4 swap show show ; // 'sq and 4: swap moved sq without calling it
+// "sq" is a variable here: it hides the function sq, but 'sq is still the function
+sq shadow = sq 'sq . ;
+
+main = 3 sq show             // 9: a bare function name calls it
+       3 'sq . show          // 9: 'sq pushes the function, and . calls it
+       3 'sq call show       // 9: x pushes the function, and . calls it
+       'sq 4 swap show show  // 'sq then 4: swap moved sq without calling it
+       5 shadow show         // 25: the variable sq is 5, and 'sq . squares it
+       3 [sq] . show         // 9: in a quotation, a bare function name is a call
+       3 ['sq] . show show   // 'sq then 3: in a quotation, 'sq pushes the function
+       3 'sq runQuoted show ; // 9: in a quotation, a variable's value is used as code
 ```
 
-More examples:
+## More examples
 ```
 // Bifurcations aka if-then-else
 true then else branch = then . ;

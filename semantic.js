@@ -151,11 +151,16 @@ const astVerifyNoConsInPatterns = ast => {
     return !failure;
 }
 
+// Function names called in a body, at any depth (also inside quotations, which run later)
+const exprsCollectCalls = exprs => exprs.flatMap(expr =>
+    expr.type == "function" ? [expr] :
+    (expr.type == "list" || expr.type == "object") ? exprsCollectCalls(expr.data) : [])
+
 const astVerifyFunctionBodies = ast => {
     let failure = false
     for (const fn of ast.fns) {
-        for (const expr of fn.body) {
-            if (expr.type == "function" && !ast.internals.includes(expr.data) && !astFunctionExists(ast, expr.data)) {
+        for (const expr of exprsCollectCalls(fn.body)) {
+            if (!ast.internals.includes(expr.data) && !astFunctionExists(ast, expr.data)) {
                 console.log(`Symbol "${expr.data}" in function "${fn.name}" is not defined as variable in patterns or function`)
                 failure = true;
             }
