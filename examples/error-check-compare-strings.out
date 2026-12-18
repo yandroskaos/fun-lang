@@ -1,0 +1,1 @@
+line 1, column 25: Type error: < needs two numbers, got "apple" (string) and "banana" (string)

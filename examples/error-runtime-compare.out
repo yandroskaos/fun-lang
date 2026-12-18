@@ -1,0 +1,2 @@
+line 1, column 16: Type error: < needs two numbers, got 1 (number) and "b" (string)
+Stack: 1 "b"

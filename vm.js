@@ -172,21 +172,36 @@ const lesserEqualThan = () => { //<=
     push({type:"bool", data:(b.data <= a.data)})
 }
 
+// Truthiness for &&, || and !: each type has one false value, its zero or empty value
+// (false, 0, "", [] and {}); every other value, including functions, is true.
+// Patterns and == don't use this: they compare values exactly.
+const truthy = value => {
+    switch(value.type) {
+        case "bool":   return value.data
+        case "number": return value.data != 0
+        case "string": return value.data != ""
+        case "list":
+        case "object": return value.data.length > 0
+    }
+    return true
+}
+
+// The result is always a boolean, never one of the inputs
 const and = () => { //&&
     const a = pop()
     const b = pop()
-    push({type:"bool", data:(a.data && b.data)})
+    push({type:"bool", data:(truthy(b) && truthy(a))})
 }
 
 const or = () => { //||
     const a = pop()
     const b = pop()
-    push({type:"bool", data:(a.data || b.data)})
+    push({type:"bool", data:(truthy(b) || truthy(a))})
 }
 
 const not = () => { //!
     const a = pop()
-    push({type:"bool", data:!a.data})
+    push({type:"bool", data:!truthy(a)})
 }
 
 // An error in the fun program (not in the interpreter): reported with the position of the code that failed

@@ -15,10 +15,12 @@ const rules = {
 
     "==": {inputs: 2, result: "bool"},
     "!=": {inputs: 2, result: "bool"},
-    ">":  {inputs: 2, result: "bool"},
-    "<":  {inputs: 2, result: "bool"},
-    ">=": {inputs: 2, result: "bool"},
-    "<=": {inputs: 2, result: "bool"},
+    // Ordering only compares numbers: comparing strings has too many open questions
+    // (lexicographic order, case, Unicode), so it is left out for now
+    ">":  {inputs: 2, allowed: [["number"], ["number"]], expected: "two numbers", result: "bool"},
+    "<":  {inputs: 2, allowed: [["number"], ["number"]], expected: "two numbers", result: "bool"},
+    ">=": {inputs: 2, allowed: [["number"], ["number"]], expected: "two numbers", result: "bool"},
+    "<=": {inputs: 2, allowed: [["number"], ["number"]], expected: "two numbers", result: "bool"},
     "&&": {inputs: 2, result: "bool"},
     "||": {inputs: 2, result: "bool"},
     "!":  {inputs: 1, result: "bool"},

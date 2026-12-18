@@ -1,0 +1,1 @@
+main = "apple" "banana" < show ;

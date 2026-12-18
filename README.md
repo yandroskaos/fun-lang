@@ -60,16 +60,18 @@ These are all the operators. Like functions, they take their arguments from the 
 | `::` | `x list ::` | **cons**: adds `x` to the front of the list, so `1 [2 3] ::` gives `[1 2 3]` |
 | `:` | `"key" value obj :` | **set field**: adds or replaces a field, so `"a" 1 {} :` gives `{a:1}` |
 | `==` `!=` | `a b ==` | equal / not equal, for any values, including lists and objects |
-| `>` `<` `>=` `<=` | `a b >` | compares `a` with `b`, so `7 2 >` is `true` |
-| `&&` `\|\|` | `a b &&` | logical and / or |
-| `!` | `a !` | logical not |
+| `>` `<` `>=` `<=` | `a b >` | compares two numbers, `a` with `b`, so `7 2 >` is `true`. Strings can't be compared this way yet |
+| `&&` `\|\|` | `a b &&` | logical and / or of any two values, always giving `true` or `false`: `1 0 &&` is `false` |
+| `!` | `a !` | logical not of any value, always giving `true` or `false`: `5 !` is `false` |
 | `+` | `a b +` | adds two numbers, or joins two strings: `"Hello " "world" +` gives `"Hello world"` |
 | `-` | `a b -` | subtraction, so `7 2 -` gives `5` |
 | `*` | `a b *` | multiplication |
 | `/` | `a b /` | division, with decimals: `7 2 /` gives `3.5` |
 | `%` | `a b %` | remainder, so `7 2 %` gives `1` |
 
-Operators check their values: `+` needs two numbers or two strings, `-`, `*`, `/` and `%` need two numbers, `.` needs a list or a function, `::` a value and a list, and `:` a string key, a value and an object. Every operator, and `show`, also needs enough values on the stack.
+The logical operators accept any value. Each type has one false value, its zero or empty value: `false`, `0`, `""`, `[]` and `{}`. Every other value is true, including functions. So `xs !` tells whether a list is empty, and `x ! !` turns any value into `true` or `false`. Both values are on the stack before `&&` or `||` runs, so there is no short-circuit: to skip work, use `branch` with quotations. Patterns and `==` don't use this rule: they compare values exactly, so `5 [a] [b] branch` doesn't match `true`, but `5 ! ! [a] [b] branch` does.
+
+Operators check their values: `+` needs two numbers or two strings, `-`, `*`, `/`, `%`, `>`, `<`, `>=` and `<=` need two numbers, `.` needs a list or a function, `::` a value and a list, and `:` a string key, a value and an object. Every operator, and `show`, also needs enough values on the stack.
 
 Errors are found in two ways:
 
