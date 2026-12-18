@@ -13,6 +13,7 @@ function onelineComment (input, head, where) {
     if(input[head] != "/" || input[head + 1] != "/") 
         return head
         
+    updateWhere("//", where)
     head += 2
     while(head < input.length) {
         updateWhere(input[head], where)
@@ -31,13 +32,16 @@ function anidatedMultilineComments (input, head, where) {
     if(input[head] != "/" || input[head + 1] != "*") 
         return head
         
+    updateWhere("/*", where)
     head += 2
     while(head < input.length) {
-        if(input[head] == "*" && input[head + 1] == "/")
+        if(input[head] == "*" && input[head + 1] == "/") {
+            updateWhere("*/", where)
             return head + 2
+        }
 
         if(input[head] == "/" && input[head + 1] == "*") {
-            head = anidatedMultilineComments(input, head)
+            head = anidatedMultilineComments(input, head, where)
         }
         else {
             updateWhere(input[head], where)
@@ -150,6 +154,25 @@ module.exports = {
             head: 0,
             tokens: [],
             contexts: [],
+
+            // Furthest point where the parser failed (outside look-aheads): where the syntax error is
+            lookahead: 0,
+            furthest: {index: -1, token: null, expected: new Set()},
+
+            noteFailure(index, token, expected) {
+                if (this.lookahead > 0 || index < this.furthest.index)
+                    return
+                if (index > this.furthest.index)
+                    this.furthest = {index, token, expected: new Set()}
+                this.furthest.expected.add(expected)
+            },
+
+            // Next token, without consuming it
+            peek() {
+                const token = this.get()
+                this.reject(token)
+                return token
+            },
 
             openContext() {
                 this.contexts.push(this.head)

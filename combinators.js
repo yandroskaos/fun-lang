@@ -3,8 +3,10 @@ const success = (ast = undefined) => ({match:true, ast})
 const fail = () => ({match:false, ast:undefined})
 
 const token = ignore => token_id => scanner => {
+    const index = scanner.head
     const token = scanner.get()
     if(token_id != token.id) {
+        scanner.noteFailure(index, token, token_id)
         return fail()
     }
     return ignore ? success() : success(token.lexeme)
@@ -25,7 +27,9 @@ const backtrack = p => scanner => {
 
 const at = p => scanner => {
     scanner.openContext()
+    scanner.lookahead++
     const r = p(scanner)
+    scanner.lookahead--
     scanner.closeContext(false)
     return r.match ? success() : fail()
 }
@@ -96,12 +100,21 @@ const choice = (...parsers) => scanner => {
     return fail()
 }
 
+// Hidden (non enumerable) position: not printed, not compared, and dropped by JSON copies
+const setWhere = (node, where) => {
+    if (node && typeof node == "object" && !Array.isArray(node) && !node.where)
+        Object.defineProperty(node, "where", {value: where, enumerable: false, writable: true, configurable: true})
+}
+
 const rule = {
     make() {
         const rule = (scanner) => {
+            const start = scanner.peek().where
             const result = rule.parse(scanner)
             if(result.match && rule.transformAst)
                 result.ast = rule.transformAst(result.ast)
+            if(result.match)
+                setWhere(result.ast, start)
             return result
         }
 
@@ -133,5 +146,6 @@ module.exports = {
     sequence,
     choice,
     
-    rule
+    rule,
+    setWhere
 }

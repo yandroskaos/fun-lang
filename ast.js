@@ -20,7 +20,11 @@ function objectFindField(object, name) {
     return null
 }
 
+// "line 3, column 7: " for error messages, or "" if the position is unknown
+const position = node => node && node.where ? `line ${node.where.line}, column ${node.where.column}: ` : ""
+
 module.exports = {
+    position,
     astGetFunction,
     astFunctionExists,
     objectFindField

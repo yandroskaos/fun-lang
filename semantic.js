@@ -1,4 +1,4 @@
-const {astFunctionExists} = require('./ast');
+const {astFunctionExists, position} = require('./ast');
 
 const patternsWalkSymbols = patterns => {
     return patterns.reduce( (symbols, pattern) => {
@@ -10,13 +10,14 @@ const patternGetSymbols = pattern => {
     let symbols = []
 
     if("name" in pattern)
-        symbols.push(pattern.name)
+        symbols.push({name: pattern.name, node: pattern})
 
-    if (pattern.type == "symbol")
-        symbols.push(pattern.data)
+    // "symbol" before names are processed, "variable" after
+    if (pattern.type == "symbol" || pattern.type == "variable")
+        symbols.push({name: pattern.data, node: pattern})
 
     if (pattern.type == "rest")
-        symbols.push(pattern.data)
+        symbols.push({name: pattern.data, node: pattern})
 
     if (pattern.type == "list" || pattern.type == "object")
         symbols = symbols.concat(patternsWalkSymbols(pattern.data));
@@ -80,15 +81,16 @@ const functionProcessPatternsSymbols = (ast, expr) => {
 
 // Every 'name, in patterns or bodies, must refer to a function that exists
 const exprsCollectFuncrefs = exprs => exprs.flatMap(expr =>
-    expr.type == "funcref" ? [expr.data] :
+    expr.type == "funcref" ? [expr] :
     (expr.type == "list" || expr.type == "object") ? exprsCollectFuncrefs(expr.data) : [])
 
 const astVerifyFuncrefs = ast => {
     let failure = false
     for (const fn of ast.fns) {
-        for (const name of exprsCollectFuncrefs(fn.patterns.concat(fn.body))) {
+        for (const expr of exprsCollectFuncrefs(fn.patterns.concat(fn.body))) {
+            const name = expr.data
             if (!ast.internals.includes(name) && !astFunctionExists(ast, name)) {
-                console.log(`Function "${fn.name}" refers to '${name}, but there is no function "${name}"`)
+                console.log(`${position(expr)}Function "${fn.name}" refers to '${name}, but there is no function "${name}"`)
                 failure = true;
             }
         }
@@ -111,18 +113,15 @@ const astProcessSymbols = ast => {
 const astVerifyFunctionPatterns = ast => {
     let failure = false
     for (const fn of ast.fns) {
-        symbols = patternsWalkSymbols(fn.patterns)
-
-        const groupedSymbols = symbols.reduce( (group, symbol) => {
-            group[symbol] = (group[symbol] || 0) + 1;
-            return group;
-        } , {})
-
-        for (const symbol in groupedSymbols) {
-            if(symbol != "_" && groupedSymbols[symbol] > 1) {
-                console.log(`Symbol "${symbol}" in function "${fn.name}" is defined ${groupedSymbols[symbol]} times in function pattern`)
+        const seen = new Set()
+        for (const {name, node} of patternsWalkSymbols(fn.patterns)) {
+            if (name == "_")
+                continue
+            if (seen.has(name)) {
+                console.log(`${position(node)}Symbol "${name}" in function "${fn.name}" is defined more than once in function pattern`)
                 failure = true;
             }
+            seen.add(name)
         }
     }
 
@@ -133,17 +132,28 @@ const isComposite = pattern => pattern.type == "list" || pattern.type == "object
 
 // True if "::" directly follows a list or object pattern, at any depth: the shape of the old rest syntax.
 // A "::" elsewhere, such as "[::]", is a real operator pattern matching a quoted cons.
-const patternsUseOldRestSyntax = patterns => patterns.some((pattern, i) =>
-    (pattern.type == "operator" && pattern.data == "::" && i > 0 && isComposite(patterns[i - 1])) ||
-    (isComposite(pattern) && patternsUseOldRestSyntax(pattern.data)))
+// Returns the "::" node, or undefined.
+const patternsFindOldRestSyntax = patterns => {
+    for (let i = 0; i < patterns.length; i++) {
+        const pattern = patterns[i]
+        if (pattern.type == "operator" && pattern.data == "::" && i > 0 && isComposite(patterns[i - 1]))
+            return pattern
+        if (isComposite(pattern)) {
+            const found = patternsFindOldRestSyntax(pattern.data)
+            if (found)
+                return found
+        }
+    }
+}
 
 // "::" was the old syntax for the rest of a list in patterns ("[x]::xs"), now it is "[x]#xs".
 // Without this check, "::" is silently parsed as an operator pattern that never matches.
 const astVerifyNoConsInPatterns = ast => {
     let failure = false
     for (const fn of ast.fns) {
-        if (patternsUseOldRestSyntax(fn.patterns)) {
-            console.log(`Function "${fn.name}" uses "::" in its patterns. To match the rest of a list, use "#", as in "[x]#xs"`)
+        const cons = patternsFindOldRestSyntax(fn.patterns)
+        if (cons) {
+            console.log(`${position(cons)}Function "${fn.name}" uses "::" in its patterns. To match the rest of a list, use "#", as in "[x]#xs"`)
             failure = true;
         }
     }
@@ -161,7 +171,7 @@ const astVerifyFunctionBodies = ast => {
     for (const fn of ast.fns) {
         for (const expr of exprsCollectCalls(fn.body)) {
             if (!ast.internals.includes(expr.data) && !astFunctionExists(ast, expr.data)) {
-                console.log(`Symbol "${expr.data}" in function "${fn.name}" is not defined as variable in patterns or function`)
+                console.log(`${position(expr)}Symbol "${expr.data}" in function "${fn.name}" is not defined as variable in patterns or function`)
                 failure = true;
             }
         }

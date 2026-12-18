@@ -3,7 +3,8 @@ const util = require('util');
 // Colors only when printing to a terminal, so piped output stays plain text
 const inspect = value => util.inspect(value, false, null, process.stdout.isTTY === true)
 
-const {astGetFunction, objectFindField} = require('./ast');
+const {astGetFunction, objectFindField, position} = require('./ast');
+const {setWhere} = require('./combinators');
 
 const data = []
 const code = []
@@ -11,7 +12,19 @@ const code = []
 const pop  = ()   => data.pop()
 const push = item => data.push(item)
 
-const copy = item => JSON.parse(JSON.stringify(item))
+// Deep copy that keeps the hidden source positions, so runtime errors can say where the code was written
+const copy = item => {
+    if (Array.isArray(item))
+        return item.map(copy)
+    if (item && typeof item == "object") {
+        const result = {}
+        for (const key in item)
+            result[key] = copy(item[key])
+        setWhere(result, item.where)
+        return result
+    }
+    return item
+}
 
 function itemsAreEqual(a, b) {
     if(a.type != b.type)
@@ -469,7 +482,7 @@ function evaluate(program, debug = false) {
                     }
 
                     if(!success) {
-                        console.log("[ERROR] No stack match for function: ", defs[0].name)
+                        console.log(`${position(item)}No stack match for function "${item.data}"`)
                         console.log("DATA = ", inspect(data))
                         process.exitCode = 1
                         return

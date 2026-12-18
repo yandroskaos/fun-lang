@@ -1,2 +1,1 @@
-Symbol "nope" in function "main" is not defined as variable in patterns or function
-bad input
+line 1, column 12: Symbol "nope" in function "main" is not defined as variable in patterns or function
