@@ -60,16 +60,41 @@ const functionProcessBodySymbols = (patterns, expr) => {
     }
 }
 
+// In patterns, a bare name is always a variable, even if a function has the same name,
+// and 'name matches the function "name"
 const functionProcessPatternsSymbols = (ast, expr) => {
     if (expr.type == "symbol") {
 
-        expr.type = astFunctionExists(ast, expr.data) ? "function" : "variable";
+        expr.type = "variable";
+
+    } else if (expr.type == "funcref") {
+
+        expr.type = "function";
 
     } else if (expr.type == "list" || expr.type == "object") {
-        
+
         for(const item of expr.data)
             functionProcessPatternsSymbols(ast, item)
     }
+}
+
+// Every 'name, in patterns or bodies, must refer to a function that exists
+const exprsCollectFuncrefs = exprs => exprs.flatMap(expr =>
+    expr.type == "funcref" ? [expr.data] :
+    (expr.type == "list" || expr.type == "object") ? exprsCollectFuncrefs(expr.data) : [])
+
+const astVerifyFuncrefs = ast => {
+    let failure = false
+    for (const fn of ast.fns) {
+        for (const name of exprsCollectFuncrefs(fn.patterns.concat(fn.body))) {
+            if (!ast.internals.includes(name) && !astFunctionExists(ast, name)) {
+                console.log(`Function "${fn.name}" refers to '${name}, but there is no function "${name}"`)
+                failure = true;
+            }
+        }
+    }
+
+    return !failure;
 }
 
 const astProcessSymbols = ast => {
@@ -144,6 +169,10 @@ const astMainDefined = ast => astFunctionExists(ast, "main")
 
 
 function check(ast) {
+    //Verify that every 'name refers to an existing function (before patterns turn them into matchers)
+    if(!astVerifyFuncrefs(ast))
+        return false;
+
     //We substitute every symbol in body either as variable or function
     astProcessSymbols(ast);
 

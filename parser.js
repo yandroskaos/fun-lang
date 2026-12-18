@@ -78,6 +78,7 @@ const enhanceAst = fns => ({
 const operator          = rule.make()
 
 const expr_symbol       = rule.make()
+const expr_funcref      = rule.make()
 const expr_bool         = rule.make()
 const expr_number       = rule.make()
 const expr_string       = rule.make()
@@ -115,10 +116,12 @@ rule.set(operator, choice(
 const aggregate_expr = (open, body, close) => sequence(ignore(open), star(body), ignore(close))
 
 rule.set(expr_symbol, match("ID"),                                           toExpr("symbol")                       );
+// 'name refers to the function "name" without calling it: as a value in a body, as a matcher in a pattern
+rule.set(expr_funcref, sequence(ignore("'"), match("ID")),                    compose(prune, toExpr("funcref"))      );
 rule.set(expr_bool,   match("BOOL"),                                         compose(parseBool, toExpr("bool"))     );
 rule.set(expr_number, match("NUMBER"),                                       compose(parseInt, toExpr("number"))    );
 rule.set(expr_string, match("STRING"),                                       compose(parseString, toExpr("string")) );
-rule.set(expr_basic,  choice(expr_bool, expr_number, expr_string, expr_symbol, operator)                            );
+rule.set(expr_basic,  choice(expr_bool, expr_number, expr_string, expr_funcref, expr_symbol, operator)                            );
 rule.set(expr_list,   aggregate_expr("[", expr,"]"),                         compose(prune, toExpr("list"))         );
 rule.set(expr_field,  sequence(match("ID"), ignore(":"), expr),              toField                                );
 rule.set(expr_object, aggregate_expr("{", expr_field,"}"),                   compose(prune, toExpr("object"))       );

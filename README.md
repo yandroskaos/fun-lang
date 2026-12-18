@@ -56,7 +56,7 @@ These are all the operators. Like functions, they take their arguments from the 
 
 | Operator | Usage | Result |
 |---|---|---|
-| `.` | `[code] .` | **apply**: runs a quoted list as code |
+| `.` | `[code] .` or `'fn .` | **apply**: runs a quoted list as code, or calls a function value |
 | `::` | `x list ::` | **cons**: adds `x` to the front of the list, so `1 [2 3] ::` gives `[1 2 3]` |
 | `:` | `"key" value obj :` | **set field**: adds or replaces a field, so `"a" 1 {} :` gives `{a:1}` |
 | `==` `!=` | `a b ==` | equal / not equal, for any values, including lists and objects |
@@ -125,12 +125,28 @@ _ matchAnyUnnamed = ... ;
 // Will match quoted operators, as in [+] or [1 +]
 [+] matchQuotedPlus = ... ;
 [_ +] matchQuotedAddition = ... ;
+
+// Will match quoted functions, as in [map], and function values, as in 'map
+['map] matchQuotedMap = ... ;
+'map   matchMapValue = ... ;
 ```
+
+In patterns, a bare name is always a variable, even if a function with the same name exists: `id foo = ... ;` matches anything and calls it `id`. To match a function, quote its name with `'`, as in `'map` or `['map]`.
 
 Any list or object pattern can also be named as a whole with `@`, so it can be taken apart and still used complete:
 ```
 // With [1 2 3]: l = [1 2 3], x = 1, xs = [2 3]
 l@[x]#xs matchNamedList = ... ;
+```
+
+Functions are values too. In a function body, `'name` puts the function `name` on the stack without calling it, and only the apply operator `.` calls it. A variable always pushes its value, so functions can be passed around, stored and moved with `swap`, `dup` and the like without being called. Inside a quotation the value is used as code, so `[x] .` runs `x`:
+```
+x sq   = x x * ;
+x y swap = y x ;
+x call = x . ;
+
+main = 3 'sq call show      // 9
+       'sq 4 swap show show ; // 'sq and 4: swap moved sq without calling it
 ```
 
 More examples:
@@ -196,7 +212,7 @@ n fact = n n 1 - fact * ;
 main = 5 fact show;
 ```
 
-Also, `apply` and `quote` can be defined as `dup` and the rest so technically the `apply` operator is not needed:
+Also, `apply`, `quote` and `compose` can be defined in __fun__ itself, as `dup` and the rest, on top of the apply operator `.`:
 ```
 a empty = a ;
 
@@ -205,7 +221,7 @@ a b swap = b a ;
 a b drop = a   ; // alternatively "a drop = empty"
 
 []      apply = empty ; // Given we can't write '[] apply = ;' to mean the function does nothing, check 'empty' function
-[x]#xs  apply = x xs apply ;
+[x]#xs  apply = [x] . xs apply ;
 
   xs 0 quoteImpl = xs ;
 x xs n quoteImpl = x xs :: n 1 - quoteImpl ;
@@ -216,7 +232,7 @@ x xs n quoteImpl = x xs :: n 1 - quoteImpl ;
 
 /*
 //Single element implementations could be:
-[a]     apply   = a ;
+[a]     apply   = [a] . ;
 a       quote   = [a] ;
 [a] [b] compose = [a b]
 */

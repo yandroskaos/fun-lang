@@ -1,0 +1,20 @@
+5
+'quoted sq'
+'not sq'
+'sq value'
+'not sq value'
+9
+9
+'sq
+4
+true
+false
+true
+7
+[ { type: 'number', data: 1 }, { type: 'number', data: 2 } ]
+4
+'sq
+5
+true
+false
+true

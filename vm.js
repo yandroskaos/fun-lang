@@ -21,6 +21,8 @@ function itemsAreEqual(a, b) {
         case "bool":
         case "number":
         case "string":
+        case "function":
+        case "operator":
             return (a.data == b.data)
         case "list":
             if(a.data.length != b.data.length)
@@ -39,7 +41,7 @@ function itemsAreEqual(a, b) {
                 const field = objectFindField(b, a.data[i].name)
                 if(!field)
                     return false
-                const r = itemsAreEqual(a.data[i].data, field.data)
+                const r = itemsAreEqual(a.data[i], field)
                 if (!r)
                     return false
             }
@@ -75,10 +77,17 @@ function executeOperator(name) {
 }
 
 const apply = () => { //.
-    const list = pop()
+    const item = pop()
 
-    while(list.data.length > 0) {
-        code.push(list.data.pop())
+    // A function value ('name) or an operator value is run directly
+    if(item.type == "function" || item.type == "operator") {
+        code.push(item)
+        return
+    }
+
+    // A list is run as code
+    while(item.data.length > 0) {
+        code.push(item.data.pop())
     }
 }
 
@@ -209,7 +218,7 @@ function executeInternal(name) {
 
 const show = () => {
     const a = pop()
-    console.log(inspect(a.data))
+    console.log(a.type == "function" ? `'${a.data}` : inspect(a.data))
 }
 
 
@@ -382,9 +391,14 @@ function calculateCtx(fn) {
     return success ? newCtx : null
 }
 
-function substituteVars(expr, ctx) {
+// Replaces variables by their values. Outside a quotation, a variable always pushes its value:
+// a function or operator value is pushed, not called (only "." calls it).
+// Inside a quotation, the value is inserted as code, so "[x] ." runs x.
+function substituteVars(expr, ctx, inQuotation = false) {
     if (expr.type == "variable") {
-        const value = copy(ctx[expr.data])
+        let value = copy(ctx[expr.data])
+        if (!inQuotation && (value.type == "function" || value.type == "operator"))
+            value = {type: "push", data: value}
         // Insite substitution
         for(const key in expr)
             delete expr[key]
@@ -392,7 +406,7 @@ function substituteVars(expr, ctx) {
             expr[key] = value[key]
     } else if(expr.type == "list" || expr.type == "object") {
         for (const item of expr.data) {
-            substituteVars(item, ctx)
+            substituteVars(item, ctx, true)
         }
     }
 }
@@ -429,6 +443,14 @@ function evaluate(program, debug = false) {
             case "list":
             case "object":
                 data.push(copy(item))
+                break
+            //Function as a value, without calling it
+            case "funcref":
+                data.push({type:"function", data:item.data})
+                break
+            //Function or operator value held by a variable, pushed without running it
+            case "push":
+                data.push(item.data)
                 break
             //Code
             case "function":
