@@ -1,0 +1,2 @@
+line 3, column 10: Type error: . needs a list or a function, got 5 (number)
+line 3, column 23: Type error: / needs two numbers, got 'sq (function) and 2 (number)

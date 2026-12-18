@@ -5,35 +5,14 @@ const inspect = value => util.inspect(value, false, null, process.stdout.isTTY =
 
 const {astGetFunction, objectFindField, position} = require('./ast');
 const {setWhere} = require('./combinators');
+const {formatItem, formatValue, formatStack, typeName, joinAnd, countWords} = require('./format');
+const {rules, typesAccepted} = require('./rules');
 
 const data = []
 const code = []
 
 const pop  = ()   => data.pop()
 const push = item => data.push(item)
-
-// Values printed as they are written in fun, so printed values can be pasted back into a program.
-// Lists and objects hold code (a list is a quotation): a call prints as "sq" and a function value as "'sq".
-// On the stack, a function is a value, so it prints as "'sq".
-const formatItem = item => {
-    switch(item.type) {
-        case "number":   return String(item.data)
-        case "string":   return `"${item.data}"`
-        case "bool":     return String(item.data)
-        case "list":     return `[${item.data.map(formatItem).join(" ")}]`
-        case "object":   return `{${item.data.map(field => `${field.name}:${formatItem(field)}`).join(" ")}}`
-        case "function": return item.data
-        case "funcref":  return `'${item.data}`
-        case "operator": return item.data
-        case "push":     return formatValue(item.data)
-    }
-    return `<${item.type}>`
-}
-
-const formatValue = value => value.type == "function" ? `'${value.data}` : formatItem(value)
-
-// The stack from bottom to top, as it would be written to build it
-const formatStack = stack => stack.length > 0 ? stack.map(formatValue).join(" ") : "(empty)"
 
 // Deep copy that keeps the hidden source positions, so runtime errors can say where the code was written
 const copy = item => {
@@ -108,6 +87,7 @@ function executeOperator(name) {
         "/"  : div,
         "%"  : rem        
     }
+    checkInputs(name)
     const op = opTable[name]
     op()
 }
@@ -212,46 +192,44 @@ const not = () => { //!
 // An error in the fun program (not in the interpreter): reported with the position of the code that failed
 class FunError extends Error {}
 
-const typeName = value => ({bool: "boolean"})[value.type] || value.type
+const describe = value => `${formatValue(value)} (${typeName(value.type)})`
 
-const describe = value => `${formatValue(value)} (${typeName(value)})`
-
-// Takes the two values an operator works on, "b a op", after checking them.
-// On error nothing is taken, so the error shows the stack as it was.
-const takeTwo = (op, valid, expected) => {
-    if (data.length < 2)
-        throw new FunError(`${op} needs two values, but the stack has ${data.length}`)
-    const [b, a] = data.slice(-2)
-    if (!valid(b, a))
-        throw new FunError(`Type error: ${op} needs ${expected}, got ${describe(b)} and ${describe(a)}`)
-    pop()
-    pop()
-    return [b, a]
+// Checks the values an operator or internal function is about to take, following rules.js.
+// Nothing is taken on error, so the error shows the stack as it was.
+const checkInputs = name => {
+    const rule = rules[name]
+    if (data.length < rule.inputs) {
+        const has = data.length == 0 ? "the stack is empty" : `the stack has ${countWords[data.length]}`
+        throw new FunError(`${name} needs ${countWords[rule.inputs]}, but ${has}`)
+    }
+    const inputs = data.slice(-rule.inputs)
+    if (!typesAccepted(rule, inputs.map(value => value.type)))
+        throw new FunError(`Type error: ${name} needs ${rule.expected}, got ${joinAnd(inputs.map(describe))}`)
 }
 
-const bothNumbers = (b, a) => b.type == "number" && a.type == "number"
-const bothStrings = (b, a) => b.type == "string" && a.type == "string"
-
-const plus = () => { //+
-    const [b, a] = takeTwo("+", (b, a) => bothNumbers(b, a) || bothStrings(b, a), "two numbers or two strings")
+const plus = () => { //+ (two numbers or two strings, checked by checkInputs)
+    const a = pop()
+    const b = pop()
     push({type:b.type, data:(b.data + a.data)})
 }
 
-const arithmetic = (op, fn) => () => {
-    const [b, a] = takeTwo(op, bothNumbers, "two numbers")
+const arithmetic = fn => () => {
+    const a = pop()
+    const b = pop()
     push({type:"number", data:fn(b.data, a.data)})
 }
 
-const minus = arithmetic("-", (b, a) => b - a)
-const times = arithmetic("*", (b, a) => b * a)
-const div   = arithmetic("/", (b, a) => b / a)
-const rem   = arithmetic("%", (b, a) => b % a)
+const minus = arithmetic((b, a) => b - a)
+const times = arithmetic((b, a) => b * a)
+const div   = arithmetic((b, a) => b / a)
+const rem   = arithmetic((b, a) => b % a)
 
 //Internals
 function executeInternal(name) {
     const internalsTable = {
         "show" : show,
     }
+    checkInputs(name)
     const cmd = internalsTable[name]
     cmd()
 }
@@ -476,6 +454,26 @@ function evaluate(program, debug = false) {
 
         const item = code.pop();
 
+        try {
+            step(program, item)
+        } catch (e) {
+            if (!(e instanceof FunError))
+                throw e
+            console.log(`${position(item)}${e.message}`)
+            console.log("Stack: " + formatStack(data))
+            process.exitCode = 1
+            return
+        }
+    }
+
+    // Show whatever is left on the stack, if anything
+    if(data.length > 0) {
+        console.log("Stack: " + formatStack(data))
+    }
+}
+
+// Runs one item of code. Errors in the fun program are thrown as FunError.
+function step(program, item) {
         switch(item.type) {
             //Constant
             case "bool":
@@ -509,38 +507,14 @@ function evaluate(program, debug = false) {
                         }
                     }
 
-                    if(!success) {
-                        console.log(`${position(item)}No stack match for function "${item.data}"`)
-                        console.log("Stack: " + formatStack(data))
-                        process.exitCode = 1
-                        return
-                    }
+                    if(!success)
+                        throw new FunError(`No stack match for function "${item.data}"`)
                 }
                 break
             case "operator":
-                try {
-                    executeOperator(item.data)
-                } catch (e) {
-                    if (!(e instanceof FunError))
-                        throw e
-                    console.log(`${position(item)}${e.message}`)
-                    console.log("Stack: " + formatStack(data))
-                    process.exitCode = 1
-                    return
-                }
+                executeOperator(item.data)
                 break
-            /*
-            case "native":
-                symbol.data()
-                break
-            */
         }
-    }
-
-    // Show whatever is left on the stack, if anything
-    if(data.length > 0) {
-        console.log("Stack: " + formatStack(data))
-    }
 }
 
 module.exports = {

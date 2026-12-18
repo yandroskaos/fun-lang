@@ -1,4 +1,5 @@
 const {astFunctionExists, position} = require('./ast');
+const {checkTypes} = require('./typecheck');
 
 const patternsWalkSymbols = patterns => {
     return patterns.reduce( (symbols, pattern) => {
@@ -208,6 +209,10 @@ function check(ast) {
         console.log("No 'main' function defined")
         return false;
     }
+
+    //Simulate every body with types, to find errors that would certainly happen when running
+    if(!checkTypes(ast))
+        return false;
 
     return true;
 }

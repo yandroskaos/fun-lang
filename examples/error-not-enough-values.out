@@ -1,2 +1,1 @@
-line 1, column 10: + needs two values, but the stack has 1
-Stack: 5
+line 1, column 10: + needs two values, but the stack has one value

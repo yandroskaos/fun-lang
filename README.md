@@ -69,7 +69,17 @@ These are all the operators. Like functions, they take their arguments from the 
 | `/` | `a b /` | division, with decimals: `7 2 /` gives `3.5` |
 | `%` | `a b %` | remainder, so `7 2 %` gives `1` |
 
-The arithmetic operators check their values: `+` needs two numbers or two strings, and `-`, `*`, `/` and `%` need two numbers. Anything else, such as `"a = " 1 +`, stops the program with a type error that shows where the operator is and what was on the stack.
+Operators check their values: `+` needs two numbers or two strings, `-`, `*`, `/` and `%` need two numbers, `.` needs a list or a function, `::` a value and a list, and `:` a string key, a value and an object. Every operator, and `show`, also needs enough values on the stack.
+
+Errors are found in two ways:
+
+- **Before running**, every definition is simulated with types instead of values. The types of literals are known, and so are the types patterns give their variables: `[x]#xs` makes `xs` a list. So `"a = " 1 +`, `[x]#xs f = xs 1 + ;`, a call such as `5 [1] [2] branch` that no definition of `branch` can match, or `main = 5 + ;` (`main` starts with an empty stack) are reported before anything runs. After a call to one of your functions, or after `.`, what is on the stack is not known, so the simulation forgets it: only errors that would certainly happen are reported. Lists are code too, so a list such as `["a" 1 +]` is checked even if it is only used as data.
+- **When running**, the same rules are checked on the actual values, which catches the rest: in `x run = x . ;`, only the caller decides what `x` is. These errors also show the stack:
+
+```
+line 2, column 11: Type error: . needs a list or a function, got 5 (number)
+Stack: 5
+```
 
 Besides the operators, `show` is the only internal function: it prints and removes the value on top of the stack. Values are printed as they are written in __fun__, such as `[1 "two" [true]]`, `{name:"Ann" tags:[1 2]}` or `'sq` for a function, so they can be pasted back into a program. If anything is left on the stack when the program ends, it is printed from bottom to top, as in `Stack: 1 [2] {a:1}`.
 
