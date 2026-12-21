@@ -23,7 +23,7 @@ false _    else if => else . ;
 [x xs...] fn filter => x fn . {x xs fn filter ::} {xs fn filter} if ;
 
 // With clauses in the literal, if isn't even needed
-[x xs...] fn filter2 => x fn . {true => x xs fn filter2 :: | false => xs fn filter2} . ;
+[x xs...] fn filter2 => x fn . {true => x xs fn filter2 :: ; false => xs fn filter2} . ;
 []        _  filter2 => [] ;
 
 mainB => [1 2 3 4] {n => n 2 % 0 ==} filter show

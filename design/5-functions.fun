@@ -5,7 +5,7 @@
 //
 //   'fact : {number => number} ;     gives the function its type
 //   0 fact => 1 ;                    adds the clause {0 => 1}
-//   'fact = {0 => 1 | n => ...} ;    adds all the clauses of the literal
+//   'fact = {0 => 1 ; n => ...} ;    adds all the clauses of the literal
 //   'fact : {...} = {...} ;          both at once
 //
 // "fact" is the call, "'fact" is the function value: so the whole-function type and value use 'fact.
@@ -20,7 +20,7 @@
 n fact => n 1 - fact n * ;
 
 // 2. Type and clauses as one item, name:type=value
-'fact : {number => number} = {0 => 1 | n => n 1 - fact n *} ;
+'fact : {number => number} = {0 => 1 ; n => n 1 - fact n *} ;
 
 // 3. Types inline in each clause: before the name, the inputs; on the name, what the call leaves
 0        fact:number => 1 ;
@@ -71,7 +71,7 @@ n factU => n 1 - factU n * ;
 // rec is the innermost function literal, and behaves like a function name: rec calls it, 'rec pushes it.
 // Inside a named function, rec is the same as its name.
 
-main => 5 {0 => 1 | n => n 1 - rec n *} . show       // 120
+main => 5 {0 => 1 ; n => n 1 - rec n *} . show       // 120
         [1 2 3] {x => x x *} map show ;
 
 // ---------------------------------------------------------------

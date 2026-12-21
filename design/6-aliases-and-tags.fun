@@ -14,7 +14,7 @@ celsius:type = number ;
 p:point=(x y) norm2 => x x * y y * + ;   // the whole founding item: named p, of type point, taken apart
 
 // ---------------------------------------------------------------
-// Unions: | means alternatives, as between clauses
+// Unions: | means alternatives (its only meaning: clauses in a literal are separated by ;)
 // ---------------------------------------------------------------
 id:type = number | string ;
 x:number|string describe => x show ;

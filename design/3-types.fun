@@ -38,9 +38,9 @@ g:{a => b}  fn map => {x => x g . fn .} ;        : {{a => b} {b => c} => {a => c
 // ---------------------------------------------------------------
 // C) Everything is an item, name:type=value, and a definition is a function literal with a name
 // ---------------------------------------------------------------
-'fact : {number => number} = {0 => 1 | n => n 1 - fact n *} ;
+'fact : {number => number} = {0 => 1 ; n => n 1 - fact n *} ;
 
-'map = {[] _ => [] | [x xs...] fn => [x fn .  xs fn map...]} ;
+'map = {[] _ => [] ; [x xs...] fn => [x fn .  xs fn map...]} ;
 
 'swap = {a b => b a} ;
 'dup  = {x => x x} ;

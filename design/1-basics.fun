@@ -50,7 +50,7 @@ l=[x rest...]   withFirst => l x ;
 n adder => {x => x n +} ;             // n is put in when adder runs: a closure
 
 // A function literal can have several clauses, and the most specific runs; with no "=>" it takes no inputs
-n sign => n {0 => "zero" | m:number => m 0 < {"negative"} {"positive"} if} . ;
+n sign => n {0 => "zero" ; m:number => m 0 < {"negative"} {"positive"} if} . ;
 true  then _    if => then . ;
 false _    else if => else . ;
 
