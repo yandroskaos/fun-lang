@@ -17,3 +17,5 @@ test*.js
 !c/tests/*.fun
 c/*.o
 c/fun-parse
+cpp/*.o
+cpp/fun-parse
