@@ -11,10 +11,10 @@ Exploration on the `redesign` branch. The `.fun` files here are **sketches**: no
   | `[ ]` | list | `[1 2 +]` (builds `[3]`) | `[number...]`, `[t u]` |
   | `( )` | object | `(name="Ann" age=30)` | `(name:string age:number)` |
   | `{ }` | function | `{x => x 1 +}`, `{2 *}` | `{number => number}` |
-  | `< >` | several values on the stack | none: it isn't a value | `<u t>`, and `<>` for none (void) |
+  | `< >` | a group of several things: values on the stack, or a generic's type inputs | none: it isn't a value | `<u t>`, `<>` for none (void), `tree<number>` |
 
   Lists, objects and functions have types that look like their literals. A group of stack values can't be pushed as one thing, so it only has a type, with brackets used nowhere else. `[ … ]` runs now and collects the values, and `{ … }` keeps the code for later. A function literal without a top-level `=>` takes no inputs: `{2 *}`, `{"negative"}`. `<` and `>` are also operators, and the lexer reads `>=` greedily, so `swap:<u t> =>` needs the space before `=>`.
-- **Literals, one per type:** `5`, `"hi"`, `true`, `[1 2]`, `(a=1)`, and function literals `{x => x x *}`.
+- **Literals, one per type:** `5`, `"hi"`, `true`, `#red` (a tag), `[1 2]`, `(a=1)`, and function literals `{x => x x *}`.
 - **The founding item is `name:type=value`**, and every part is optional. A bare name is a name, and a bare literal or structure is a value. `:` only introduces types and `=` only introduces values, so type names aren't reserved.
 - **One arrow, `=>`,** for definitions (`n fact => ...`), function literals and function types.
 - **The most specific definition runs**, whatever the order. If two definitions can't be compared but could match the same values, that's an error before running.
@@ -22,6 +22,7 @@ Exploration on the `redesign` branch. The `.fun` files here are **sketches**: no
   - `number`, `string`, `boolean`, `list`, `object`, `function`, `any`
   - `[t...]` for a list of t, `[t u]` for a tuple, `(k:t)` for a record, `{S => T}` for a function
   - `<u t>` for several values on the stack, and `<>` for none (what `void` was)
+  - `T | U` for a union, `tree<t>` for a generic alias, `type` for the type of types
   - lowercase names in a type are single values, capitalized names are parts of the stack
 
 ## Leaning towards
@@ -37,6 +38,9 @@ These read best so far. None of them is final.
 - **Operators are built-in functions with symbolic names.** `'+` pushes one, `[1 '+]` holds one, and their types are signatures. Whether programs can add clauses to `+` is left for later.
 - **Builders aren't tail calls, and that's accepted.** For constant space, use an accumulator: `xs [acc... x fn .] fn mapAcc`.
 - **A name repeated in the patterns means the same value**, compared with `==`: `n n range => [] ;`, `x x same => true ;`. It's more specific than distinct names.
+- **Type aliases are items: `point:type = (x:number y:number) ;`.** There's no keyword, aliases are structural, and their names only live where types live. Unions use `|`, as between clauses: `number | string`. Generic aliases take a group of types in `< >`: `tree<t>:type = #leaf | (#node v:t l:tree<t> r:tree<t>) ;`. See `6-aliases-and-tags.fun`.
+- **Nominal-ness lives in the values, as tags.** `#red` is a literal equal only to itself. Enums are unions of tags, and a tagged object has a tag as its first item: `(#circle r=2)`. Same fields with different tags are different types, and removing the types leaves the tags in the values, so the founding principle holds.
+- **At runtime, a type matcher checks everything bounded by the type, without iterating over repetitions.** `c:circle` checks the tag and the field `r`, while `xs:[number...]` only checks that it's a list. The cost depends on the type, never on the data.
 - **Function literals can have several clauses**, `{0 => 1 | n => ...}`, and the most specific one runs. That replaces `if` in many places.
 
 ## Founding principle: types are optional
@@ -73,7 +77,8 @@ One converts mechanically into the other: drop the value names, and move the res
 - **Types worked out for untyped code.** Inputs come from the patterns, and results from simulating the body. Recursion needs a starting guess, or a declared type to stop it.
 - **Equality of functions.** Is `{x => x} {x => x} ==` true? Comparing code is fragile. Probably only the same named function, or never.
 - **The `:` operator** (set a field) is no longer needed once objects are builders. `::` might go too, since `[x xs...]` builds the list.
-- **How deep a type matcher goes.** If a type in an input pattern is a matcher, but only its outer type is checked at runtime, then `xs:[number...] f` and `xs:[string...] f` both just mean "a list" when running. Those two clauses are ambiguous, which is an error before running. To choose by the items, write a value pattern, `xs=[:number...]`, which checks every item. Is that clear enough, or does it surprise?
+- **Tags across modules.** Two modules that both use `#circle` share the tag. If modules come, tags could be qualified by module.
+- **Field access.** Patterns take objects apart, but is there a way to read one field in a body without a helper function?
 - **Is `void` still needed?** `<>` says the same thing. Keep `void` as a readable name for `<>`, or have only one?
 - **Errors inside builders.** A position plus the stack works today. Inside a builder, the error should also say which builder is open.
 
