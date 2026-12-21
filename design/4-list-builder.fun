@@ -49,8 +49,14 @@ i n range => [i  i 1 + n range...] ;
 
 // Spreading an object inside an object builder: the mirror of (a rest...) in patterns.
 // A field's code runs until the next key= or name... (both seen with two tokens of lookahead),
-// so a spread can go anywhere. Later keys replace earlier ones, as in JavaScript's {...rest, a: 1}.
+// so a spread can go anywhere. rest... means the rest: it adds only the keys the builder doesn't write itself,
+// so where it goes doesn't matter and written keys always win, unlike JavaScript, where position decides.
+// It mirrors (a rest...) in patterns, where rest holds the keys the pattern doesn't name.
+// Between spreads, the later one wins; to choose, write the key (field access is still open: get stands in for it).
 (a rest...) incrementA => (a= a 1 +  rest...) ;
+p resetX => (p...  x= 0) ;      // an update: p's own x is replaced, wherever p... goes
+p q merge => (p... q...) ;      // every key of p and q; a shared key comes from q
+p q mergeKeepX => (p... q...  x= p "x" get) ;   // the same, but x comes from p
 
 main => [1 2] [3] concat show
         [1 2 3] reverse show
