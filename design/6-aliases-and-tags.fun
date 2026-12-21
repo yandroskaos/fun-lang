@@ -64,6 +64,34 @@ main => #red hex show
         (#celsius deg=100) toFahrenheit show ;
 
 // ---------------------------------------------------------------
+// Exhaustiveness: the clauses must cover every alternative of the signature's inputs
+// ---------------------------------------------------------------
+// When a function has a signature, the checker verifies before running that its clauses cover every value
+// the signature accepts; a value no clause matches is an error, at the signature.
+// Without a signature nothing is checked: untyped code is never rejected for lacking types.
+//
+// What counts as covered:
+//   - a union is covered when each alternative is: #none | (#some value:t) needs both a #none and a #some clause
+//   - boolean is true | false
+//   - a list is covered by [] and [_ _...] (or by a name, or [rest...])
+//   - a name, _, or the type itself covers everything of that type
+//   - number and string have no finite list of values: literals like 0 need a name or _ to complete them
+//   - with several inputs, every combination must be covered
+
+'mapMaybe : {maybe<a> {a => b} => maybe<b>} ;      // covered: #none and (#some value)
+
+'unwrap : {maybe<a> => a} ;
+(#some value) unwrap => value ;                     // error: no clause of unwrap takes #none
+
+'fact : {number => number} ;
+0 fact => 1 ;                                       // error: only 0 is covered: numbers need a name or _
+// n fact => n 1 - fact n * ;                       // with this clause, fact is covered
+
+'warmth : {color => string} ;
+#red   warmth => "warm" ;
+_      warmth => "cold" ;                         // covered: _ takes #green and #blue
+
+// ---------------------------------------------------------------
 // How deep a type matcher goes at runtime
 // ---------------------------------------------------------------
 // A type matcher checks everything whose size is bounded by the type, but doesn't iterate over repetitions:
