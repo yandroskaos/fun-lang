@@ -82,10 +82,18 @@ Whole topics with a proposal on the table, but nothing agreed yet.
 
   There are two levels. The first is code with no inputs, where the data form is a list, which is cheap. The second is code with clauses, which needs a data form with tags for names, as macros would. Open edges: typing `compile`, closures losing their names, whether named functions can be decompiled, and `eval` of strings. See `7-homoiconicity.fun`.
 
+  **The tension with closures.** In `{f}`, a variable holding a function pushes it, but a function spliced into code would be called, so `{f}` and `{[f]...}` would differ. The root cause: code has two items for a function (`sq` calls, `'sq` pushes) and data only one value. The options:
+  - **A. Nouns and verbs.** Operators act, every other value pushes, and `sq` is shorthand for `'sq .`. It's uniform, but a call takes two items in data: `[2 'sq '.]`.
+  - **B. Functions in code position are called.** It's simple, but it breaks "variables push".
+  - **C. A separate "call" literal, like Factor's words** (`` `sq ``). Code stays readable as data, but it adds a literal that only exists for metaprogramming.
+  - **D. No raw splicing, only composing functions.** It avoids the question, but there's no decompiling.
+
+  Underneath it is the question of how much homoiconicity we need: for rare macros and code generation, C or D may be enough; as the language's identity, A is the honest model.
+
 ## Threads to keep thinking about
 
 - **Clauses that differ only in type, and specificity.** Is `n:number` more specific than `x`? Yes. Is `[x:number...]` more specific than `[x xs...]`? They aren't comparable: one requires numbers, the other at least one item. Both match `[1 2]`, so they're ambiguous. We need clear rules for structures.
-- **Closures.** `n adder => {x => x n +}` puts `n` in when `adder` runs, as quotations do today. What about a variable whose value is a function inside a literal: is it data or a call? With "variables push", it's data, so `{f .}` calls it.
+- **Closures.** `n adder => {x => x n +}` puts `n` in when `adder` runs, as quotations do today. A variable holding a function, inside a literal, pushes it (`{f .}` calls it); how that fits with splicing is part of the homoiconicity discussion.
 - **Types worked out for untyped code.** Inputs come from the patterns, and results from simulating the body. Recursion needs a starting guess, or a declared type to stop it.
 - **Equality of functions.** Is `{x => x} {x => x} ==` true? Comparing code is fragile. Probably only the same named function, or never.
 - **The `:` operator** (set a field) is no longer needed once objects are builders. `::` might go too, since `[x xs...]` builds the list.

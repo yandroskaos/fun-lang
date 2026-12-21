@@ -41,6 +41,34 @@ main => [1 '+] compile show          // {1 +}
 //    "one clause, no inputs".
 
 // ---------------------------------------------------------------
+// OPEN: the tension with closures
+// ---------------------------------------------------------------
+// Closures follow "variables push": in  f run => {f}  the code holds f's function and pushes it.
+// Splicing above says a function in code position is called: {[f]...} calls it.
+// So {f} and {[f]...} would do different things with the same function.
+//
+// The root cause: code has two items for a function, "call sq" (sq) and "push sq" ('sq),
+// while data has one value for it, 'sq. Any mapping has to choose, and each choice contradicts something.
+//
+// Options (f = 'sq):
+//   A) Nouns and verbs: operators act in code position, every other value pushes; sq is short for 'sq .
+//        {f} pushes; [2 'sq] spliced pushes 2 and sq; a call in data is [2 'sq '.]
+//        + uniform, says what code really is (pushes plus actions); - calls take two items in data,
+//          and an operator is pushed from data only wrapped: [{'+} '.]
+//   B) Functions in code position are called (the proposal above)
+//        {f} calls; [2 'sq] spliced calls sq
+//        + simplest to explain; - breaks "variables push": closures over functions need wrapping
+//   C) A separate "call" value, like Factor's words: a new literal, e.g. `sq, meaning "call sq" in data
+//        {f} pushes; [2 'sq] pushes; [2 `sq] calls
+//        + code stays readable as data; - one more kind of literal, only for metaprogramming
+//   D) No raw splicing: data becomes code only by composing functions, as in [f g] compose
+//        {f} pushes; [2 'sq] can't be spliced
+//        + avoids the question; - no decompiling, homoiconicity reduced to combining functions
+//
+// Underneath: how much homoiconicity do we need? Mainly for macros and code generation (rare): C or D may be
+// enough. Central to the language's identity, as in Joy: A is the honest model.
+
+// ---------------------------------------------------------------
 // Open edges
 // ---------------------------------------------------------------
 // - Typing: compile is {[any...] => {S => T}}; the effect of the result is unknown before running,
