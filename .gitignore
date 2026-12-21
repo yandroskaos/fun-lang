@@ -19,3 +19,6 @@ c/*.o
 c/fun-parse
 cpp/*.o
 cpp/fun-parse
+!js/test.js
+!js/prelude.fun
+!js/tests/*.fun

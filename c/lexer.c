@@ -87,8 +87,9 @@ Token lexer_next(Lexer *lx) {
     if (c == 0)
         return make(lx, T_EOF, start, line, col);
 
-    // Numbers: 12, 3.5 (a "." is part of the number only when a digit follows)
-    if (isdigit((unsigned char)c)) {
+    // Numbers: 12, 3.5, -1 (a "." is part of the number only when a digit follows; a "-" only when stuck to a digit)
+    if (isdigit((unsigned char)c) || (c == '-' && isdigit((unsigned char)lx->pos[1]))) {
+        if (c == '-') advance(lx);
         while (isdigit((unsigned char)*lx->pos)) advance(lx);
         if (lx->pos[0] == '.' && isdigit((unsigned char)lx->pos[1])) {
             advance(lx);

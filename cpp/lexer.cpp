@@ -76,8 +76,9 @@ Token Lexer::next() {
     if (c == '\0')
         return make(Tok::Eof, start, line, col);
 
-    // Numbers: 12, 3.5 (a "." is part of the number only when a digit follows)
-    if (is_digit(c)) {
+    // Numbers: 12, 3.5, -1 (a "." is part of the number only when a digit follows; a "-" only when stuck to a digit)
+    if (is_digit(c) || (c == '-' && is_digit(at(1)))) {
+        if (c == '-') advance();
         while (is_digit(at())) advance();
         if (at() == '.' && is_digit(at(1))) {
             advance();
