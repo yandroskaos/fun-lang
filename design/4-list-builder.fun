@@ -11,8 +11,15 @@
 //
 // The pairing of brackets: [ ... ] runs now and collects the values, { ... } keeps the code for later.
 //
-// In a body, "..." takes the list on top of the stack and pushes its items: the mirror of patterns.
-//   [x xs...] in a pattern takes a list apart; [x xs...] in a body puts it back together.
+// In a body, "..." is an operator: it takes the list on top of the stack and pushes its items, first item first.
+// It works on whatever is on top, so "xs..." spreads xs, and "xs reverse..." spreads what reverse leaves.
+//   xs = [1 2]:   [0 xs...]  ->  mark, 0, [1 2], then ... gives 0 1 2  ->  builds [0 1 2]
+//                 [0 xs]     ->  mark, 0, [1 2]                        ->  builds [0 [1 2]]  (nested)
+//   []... pushes nothing; "..." on a value that isn't a list is a type error.
+//   Outside a builder it also works: [1 2 3]... just leaves 1 2 3 on the stack.
+// It's the mirror of patterns: [x xs...] in a pattern takes a list apart; [x xs...] in a body puts it back together.
+// In an object builder, "rest..." spreads an object's fields: (a= 1  rest...). Fields need keys,
+// so spreading an object anywhere else is an error.
 
 xs ys concat => [xs... ys...] ;
 
@@ -26,8 +33,15 @@ xs ys concat => [xs... ys...] ;
 []        _  filter => [] ;
 [x xs...] fn filter => [x fn . {x} {} if  xs fn filter...] ;
 
-// 0 n range builds [0 1 ... n-1]: while i < n, leave i and the rest of the range; then nothing
-i n range => [i n < {i  i 1 + n range...} {} if] ;
+// 0 n range builds [0 1 ... n-1]. A name repeated in the patterns means the same value (see 1-basics.fun)
+n n range => [] ;
+i n range => [i  i 1 + n range...] ;
+
+// Builders aren't tail calls: map waits for the recursive call before closing its list.
+// For constant space, use an accumulator: the builder closes before the call, so the call is a tail call.
+// (acc... copies the list at every step: O(n^2) unless the implementation reuses it.)
+[]        acc _  mapAcc => acc ;
+[x xs...] acc fn mapAcc => xs [acc... x fn .] fn mapAcc ;
 
 // Objects work the same way: each field runs its code until the next "key="
 ()      _  mapTree => () ;
@@ -41,6 +55,7 @@ main => [1 2] [3] concat show
         [1 2 3] {x => x 10 *} map show
         [1 2 3 4] {2 % 0 ==} filter show
         0 5 range show
+        [1 2 3] [] {x => x 1 +} mapAcc show
         (a=1 b=2) incrementA show ;
 
 // ---------------------------------------------------------------
@@ -57,7 +72,7 @@ main => [1 2] [3] concat show
 //    (Today [f] runs f when the quotation is applied.)
 //
 // 4. Recursion inside a builder isn't a tail call: [x fn . xs fn map...] keeps one mark per level,
-//    as "::" does today. A loop written with a builder doesn't run in constant space.
+//    as "::" does today. Accepted: for constant space, use an accumulator (mapAcc above).
 //
 // 5. Types when the number of values left varies: in filter one branch leaves x and the other nothing,
 //    so the result widens to [a...] instead of a fixed tuple.

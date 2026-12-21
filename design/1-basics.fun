@@ -31,6 +31,10 @@ n:number twice => n n + ;
 s:string twice => s s + ;
 _        twice => "neither" ;         // the least specific one
 
+// A name repeated in the patterns means the same value (compared with ==)
+x x same => true ;
+_ _ same => false ;                   // less specific than x x: the order doesn't matter
+
 // Lists
 []              isEmpty => true ;
 [_ _...]        isEmpty => false ;
@@ -52,6 +56,7 @@ false _    else if => else . ;
 
 main => 5 fact show
         3 twice show "ab" twice show
+        [1 2] [1 2] same show 1 2 same show
         [1 2 3] withFirst show show
         (x=1) (x=2) addX show
         2 5 adder . show

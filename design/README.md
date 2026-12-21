@@ -32,6 +32,11 @@ These read best so far. None of them is final.
 - **A function is one name, with at most one type, and a set of clauses.** Every form adds to it: `'fact : type ;`, `0 fact => 1 ;`, `'fact = {0 => 1 | n => ...} ;`. These are equivalent. See `5-functions.fun`.
 - **`fact` is the call, and `'fact` is the function value.** So the whole-function type goes on `'fact`, and in a head `fact:number` types what the call leaves. `<u t>` means several values, and `<>` means none.
 - **`rec` is the function literal it's in.** It behaves like a function name: `rec` calls it and `'rec` pushes it.
+- **A function's type is a set of signatures**, as its value is a set of clauses. Each clause belongs to the signature whose inputs it fits, chosen by the same most-specific rule. A clause that fits no signature is an error, and so are two ambiguous signatures. That's how `map` works over lists, objects and functions.
+- **Every type that applies must hold.** A clause with its own head type (`fact:number`), under a whole-function type, is checked against both.
+- **Operators are built-in functions with symbolic names.** `'+` pushes one, `[1 '+]` holds one, and their types are signatures. Whether programs can add clauses to `+` is left for later.
+- **Builders aren't tail calls, and that's accepted.** For constant space, use an accumulator: `xs [acc... x fn .] fn mapAcc`.
+- **A name repeated in the patterns means the same value**, compared with `==`: `n n range => [] ;`, `x x same => true ;`. It's more specific than distinct names.
 - **Function literals can have several clauses**, `{0 => 1 | n => ...}`, and the most specific one runs. That replaces `if` in many places.
 
 ## Founding principle: types are optional
@@ -59,14 +64,10 @@ One converts mechanically into the other: drop the value names, and move the res
 
 | | Question | Where |
 |---|---|---|
-| 1 | One type per name: is a second `'fact : ...` an error, or another overload, a type for a group of clauses? | `5-functions.fun`, `3-types.fun` (B) |
-| 2 | When both the clause types (`fact:number`) and the whole-function type exist, are they checked against each other? | `5-functions.fun` |
-| 3 | Operators as values: `'+`? Today they can't be quoted, and builders need it. | `4-list-builder.fun` (corner 2) |
-| 4 | Building a list with a builder isn't a tail call. Is that acceptable, given that `::` isn't one either? | `4-list-builder.fun` (corner 4) |
+| 1 | Can programs add clauses to operators, such as `+` for vectors? | `5-functions.fun` |
 
 ## Threads to keep thinking about
 
-- **Equality in patterns.** `n n range` would need a repeated name to mean "the same value". It's useful, but it's a new kind of pattern. Guards (`?[...]`) or clauses with conditions may cover it.
 - **Clauses that differ only in type, and specificity.** Is `n:number` more specific than `x`? Yes. Is `[x:number...]` more specific than `[x xs...]`? They aren't comparable: one requires numbers, the other at least one item. Both match `[1 2]`, so they're ambiguous. We need clear rules for structures.
 - **Closures.** `n adder => {x => x n +}` puts `n` in when `adder` runs, as quotations do today. What about a variable whose value is a function inside a literal: is it data or a call? With "variables push", it's data, so `{f .}` calls it.
 - **Types worked out for untyped code.** Inputs come from the patterns, and results from simulating the body. Recursion needs a starting guess, or a declared type to stop it.

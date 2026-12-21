@@ -75,6 +75,38 @@ main => 5 {0 => 1 | n => n 1 - rec n *} . show       // 120
         [1 2 3] {x => x x *} map show ;
 
 // ---------------------------------------------------------------
+// Several signatures: a function's type is a set of signatures, as its value is a set of clauses
+// ---------------------------------------------------------------
+// Each clause belongs to the signature whose inputs it fits (the same most-specific rule as for clauses).
+// A clause that fits no signature is an error, when the function has signatures; without any, nothing is checked.
+// Two signatures that overlap without one being more specific are ambiguous: an error, as for clauses.
+// At a call, the known input types choose the signature; if they aren't known, the result is the union.
+
+xs:[a...]   fn:{a => b} omap:[b...] ;
+f:{a => b}  fn:{b => c} omap:{a => c} ;       // mapping over a function composes
+o:(value:a) fn:{a => b} omap:(value:b) ;
+
+[]        _  omap => [] ;
+[x xs...] fn omap => [x fn .  xs fn omap...] ;
+f         fn omap => {f . fn .} ;
+(value)   fn omap => (value= value fn .) ;
+
+// Every type that applies must hold: a clause with its own head type, under a whole-function type,
+// is checked against both, and a contradiction is an error at the clause.
+'half : {number => number} ;
+n:number half:number => n 2 / ;               // agrees
+// s:string half:string => s ;                // error: no signature of half takes a string
+
+// ---------------------------------------------------------------
+// Operators are built-in functions with symbolic names
+// ---------------------------------------------------------------
+// '+ pushes the operator, [1 '+] is a list holding it, and their types are signatures like any other:
+//   '+ : {number number => number} ;
+//   '+ : {string string => string} ;
+// Open for later: can a program add clauses to +, for example (x y) (x y) + for vectors?
+twoOps => ['+ '*] ;
+
+// ---------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------
 //   x:t before the name        the type of an input
@@ -82,8 +114,6 @@ main => 5 {0 => 1 | n => n 1 - rec n *} . show       // 120
 //   'name : {S => T}           the type of the whole function
 //   'name = {...}              clauses of the whole function
 //   rec                        the function literal it is in
-//
-// To decide:
-//   - one type per name: is a second "'fact : ..." an error, or another overload (a type per clause group)?
-//   - clause types (fact:number) and the whole-function type: checked against each other, or either one alone?
-//   - can clauses come from different forms for the same name (1 and 2 mixed)? The rule says yes.
+//   several signatures         a set, chosen like clauses; every type that applies must hold
+//   '+                         operators are built-in functions with symbolic names
+//   clauses from any form      they all join the same set
