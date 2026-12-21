@@ -55,6 +55,7 @@ main => [1 '+] compile show          // {1 +}
 //        {f} pushes; [2 'sq] spliced pushes 2 and sq; a call in data is [2 'sq '.]
 //        + uniform, says what code really is (pushes plus actions); - calls take two items in data,
 //          and an operator is pushed from data only wrapped: [{'+} '.]
+//        With operators as ordinary words (8-native.fun), A simplifies: "." is the only verb, + is short for '+ .
 //   B) Functions in code position are called (the proposal above)
 //        {f} calls; [2 'sq] spliced calls sq
 //        + simplest to explain; - breaks "variables push": closures over functions need wrapping

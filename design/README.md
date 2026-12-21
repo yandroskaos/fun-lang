@@ -35,7 +35,7 @@ These read best so far. None of them is final.
 - **`rec` is the function literal it's in.** It behaves like a function name: `rec` calls it and `'rec` pushes it.
 - **A function's type is a set of signatures**, as its value is a set of clauses. Each clause belongs to the signature whose inputs it fits, chosen by the same most-specific rule. A clause that fits no signature is an error, and so are two ambiguous signatures. That's how `map` works over lists, objects and functions.
 - **Every type that applies must hold.** A clause with its own head type (`fact:number`), under a whole-function type, is checked against both.
-- **Operators are built-in functions with symbolic names.** `'+` pushes one, `[1 '+]` holds one, and their types are signatures. Whether programs can add clauses to `+` is left for later.
+- **Operators are words like any other, and clauses can be native.** `'+` pushes one and `[1 '+]` holds one. Some clauses are written in Fun, others are native (C, asm…), declared with the founding item: `'sqrt : {number => number} = (#native lib="libm" name="sqrt") ;`. The built-in operators can be declared this way in a prelude written in Fun. Programs add clauses to any word, operators included, such as `+` for vectors, under the usual rules. A native clause must have a signature, its inputs and results are both checked at runtime at the boundary, and only values that can cross are allowed: numbers, strings, booleans, tags, and lists and objects of those. See `8-native.fun`.
 - **Builders aren't tail calls, and that's accepted.** For constant space, use an accumulator: `xs [acc... x fn .] fn mapAcc`.
 - **A name repeated in the patterns means the same value**, compared with `==`: `n n range => [] ;`, `x x same => true ;`. It's more specific than distinct names.
 - **Type aliases are items: `point:type = (x:number y:number) ;`.** There's no keyword, aliases are structural, and their names only live where types live. Unions use `|`, as between clauses: `number | string`. Generic aliases take a group of types in `< >`: `tree<t>:type = #leaf | (#node v:t l:tree<t> r:tree<t>) ;`. See `6-aliases-and-tags.fun`.
@@ -65,12 +65,6 @@ Rules that follow from this:
 
 One converts mechanically into the other: drop the value names, and move the result after `=>`. Literals need the second notation: a parameter that holds a function (`fn:{a => b}`) has no head, and an anonymous literal is typed with the item form without a name: `:{number => number}={x => x 1 +}`.
 
-## Open questions
-
-| | Question | Where |
-|---|---|---|
-| 1 | Can programs add clauses to operators, such as `+` for vectors? | `5-functions.fun` |
-
 ## Open discussions
 
 Whole topics with a proposal on the table, but nothing agreed yet.
@@ -83,7 +77,7 @@ Whole topics with a proposal on the table, but nothing agreed yet.
   There are two levels. The first is code with no inputs, where the data form is a list, which is cheap. The second is code with clauses, which needs a data form with tags for names, as macros would. Open edges: typing `compile`, closures losing their names, whether named functions can be decompiled, and `eval` of strings. See `7-homoiconicity.fun`.
 
   **The tension with closures.** In `{f}`, a variable holding a function pushes it, but a function spliced into code would be called, so `{f}` and `{[f]...}` would differ. The root cause: code has two items for a function (`sq` calls, `'sq` pushes) and data only one value. The options:
-  - **A. Nouns and verbs.** Operators act, every other value pushes, and `sq` is shorthand for `'sq .`. It's uniform, but a call takes two items in data: `[2 'sq '.]`.
+  - **A. Nouns and verbs.** Operators act, every other value pushes, and `sq` is shorthand for `'sq .`. It's uniform, but a call takes two items in data: `[2 'sq '.]`. Since operators became ordinary words, A gets simpler: `.` is the only verb, and `+` is shorthand for `'+ .` too.
   - **B. Functions in code position are called.** It's simple, but it breaks "variables push".
   - **C. A separate "call" literal, like Factor's words** (`` `sq ``). Code stays readable as data, but it adds a literal that only exists for metaprogramming.
   - **D. No raw splicing, only composing functions.** It avoids the question, but there's no decompiling.
@@ -100,6 +94,9 @@ Whole topics with a proposal on the table, but nothing agreed yet.
 - **Tags across modules.** Two modules that both use `#circle` share the tag. If modules come, tags could be qualified by module.
 - **Field access.** Patterns take objects apart, but is there a way to read one field in a body without a helper function?
 - **Is `void` still needed?** `<>` says the same thing. Keep `void` as a readable name for `<>`, or have only one?
+- **Symbolic names.** Operators are words, so can programs define new ones, such as `<+>`? The scanner already reads operator-like names of two or more characters as names.
+- **Callbacks.** Fun functions passed to native code.
+- **Loading native code.** Where do `lib` and `name` resolve: a C library, a WebAssembly module, the interpreter itself?
 - **Errors inside builders.** A position plus the stack works today. Inside a builder, the error should also say which builder is open.
 
 ## A type per definition, before running

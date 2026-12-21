@@ -103,7 +103,7 @@ n:number half:number => n 2 / ;               // agrees
 // '+ pushes the operator, [1 '+] is a list holding it, and their types are signatures like any other:
 //   '+ : {number number => number} ;
 //   '+ : {string string => string} ;
-// Open for later: can a program add clauses to +, for example (x y) (x y) + for vectors?
+// Programs can add clauses to operators too, and clauses can be native: see 8-native.fun.
 twoOps => ['+ '*] ;
 
 // ---------------------------------------------------------------
