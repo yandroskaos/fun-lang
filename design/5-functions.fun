@@ -35,7 +35,7 @@ n:number fact:number => n 1 - fact n * ;
 [x:a xs:a...] fn:{a => b} map:[b...] => [x fn .  xs fn map...] ;
 []            _           map:[]     => [] ;
 
-a:t b:u swap:<u t> => b a ;          // several results: <u t>, two values on the stack; a list would be [u t]
+a:t b:u swap:<u t>=> b a ;           // no space needed before => (the parser splits >=>); several results: <u t>, two values on the stack; a list would be [u t]
 x       drop:<>    => ;              // no results: <>, an empty stack segment (void)
 pi:number          => 3 ;            // a constant is a definition with no inputs
 
