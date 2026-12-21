@@ -4,24 +4,35 @@ Exploration on the `redesign` branch. The `.fun` files here are **sketches**: no
 
 ## Common ground (in every sketch)
 
-- **Literals, one per type:** `5`, `"hi"`, `true`, `[1 2]`, `{a=1}`, and function literals `(x => x x *)`.
+- **Four kinds of brackets, one meaning each:**
+
+  | Brackets | What | Value | Type |
+  |---|---|---|---|
+  | `[ ]` | list | `[1 2 +]` (builds `[3]`) | `[number...]`, `[t u]` |
+  | `( )` | object | `(name="Ann" age=30)` | `(name:string age:number)` |
+  | `{ }` | function | `{x => x 1 +}`, `{2 *}` | `{number => number}` |
+  | `< >` | several values on the stack | none: it isn't a value | `<u t>`, and `<>` for none (void) |
+
+  Lists, objects and functions have types that look like their literals. A group of stack values can't be pushed as one thing, so it only has a type, with brackets used nowhere else. `[ … ]` runs now and collects the values, and `{ … }` keeps the code for later. A function literal without a top-level `=>` takes no inputs: `{2 *}`, `{"negative"}`. `<` and `>` are also operators, and the lexer reads `>=` greedily, so `swap:<u t> =>` needs the space before `=>`.
+- **Literals, one per type:** `5`, `"hi"`, `true`, `[1 2]`, `(a=1)`, and function literals `{x => x x *}`.
 - **The founding item is `name:type=value`**, and every part is optional. A bare name is a name, and a bare literal or structure is a value. `:` only introduces types and `=` only introduces values, so type names aren't reserved.
 - **One arrow, `=>`,** for definitions (`n fact => ...`), function literals and function types.
 - **The most specific definition runs**, whatever the order. If two definitions can't be compared but could match the same values, that's an error before running.
 - **Types:**
-  - `number`, `string`, `boolean`, `list`, `object`, `function`, `any`, `void`
-  - `[t...]` for a list of t, `[t u]` for a tuple, `{k:t}` for a record, `(S => T)` for a function
+  - `number`, `string`, `boolean`, `list`, `object`, `function`, `any`
+  - `[t...]` for a list of t, `[t u]` for a tuple, `(k:t)` for a record, `{S => T}` for a function
+  - `<u t>` for several values on the stack, and `<>` for none (what `void` was)
   - lowercase names in a type are single values, capitalized names are parts of the stack
 
 ## Leaning towards
 
 These read best so far. None of them is final.
 
-- **Lists are data, and only `( ... => ... )` runs.** Lists can then be **builders**: `[1 2 +]` builds `[3]`, and `...` in a body spreads a list, mirroring the patterns. Objects work the same way: `{v= v fn .  l= l fn map}`. See `2-code-or-data.fun` and `4-list-builder.fun`.
-- **A function is one name, with at most one type, and a set of clauses.** Every form adds to it: `'fact : type ;`, `0 fact => 1 ;`, `'fact = (0 => 1 | n => ...) ;`. These are equivalent. See `5-functions.fun`.
-- **`fact` is the call, and `'fact` is the function value.** So the whole-function type goes on `'fact`, and in a head `fact:number` types what the call leaves. `(u t)` means several values, and `void` (or `()`) means none.
+- **Lists are data, and only `{ ... }` runs.** Lists can then be **builders**: `[1 2 +]` builds `[3]`, and `...` in a body spreads a list, mirroring the patterns. Objects work the same way: `(v= v fn .  l= l fn map)`. See `2-code-or-data.fun` and `4-list-builder.fun`.
+- **A function is one name, with at most one type, and a set of clauses.** Every form adds to it: `'fact : type ;`, `0 fact => 1 ;`, `'fact = {0 => 1 | n => ...} ;`. These are equivalent. See `5-functions.fun`.
+- **`fact` is the call, and `'fact` is the function value.** So the whole-function type goes on `'fact`, and in a head `fact:number` types what the call leaves. `<u t>` means several values, and `<>` means none.
 - **`rec` is the function literal it's in.** It behaves like a function name: `rec` calls it and `'rec` pushes it.
-- **Function literals can have several clauses**, `(0 => 1 | n => ...)`, and the most specific one runs. That replaces `if` in many places.
+- **Function literals can have several clauses**, `{0 => 1 | n => ...}`, and the most specific one runs. That replaces `if` in many places.
 
 ## Founding principle: types are optional
 
@@ -39,10 +50,10 @@ Rules that follow from this:
 
 | | Value (the code) | Type |
 |---|---|---|
-| **Named, in clauses** | `xs fn map => body ;` | `xs:[a...] fn:(a => b) map:[b...] ;` (a head without a body) |
-| **As a literal** | `'map = (xs fn => body) ;` | `'map : ([a...] (a => b) => [b...]) ;` |
+| **Named, in clauses** | `xs fn map => body ;` | `xs:[a...] fn:{a => b} map:[b...] ;` (a head without a body) |
+| **As a literal** | `'map = {xs fn => body} ;` | `'map : {[a...] {a => b} => [b...]} ;` |
 
-One converts mechanically into the other: drop the value names, and move the result after `=>`. Literals need the second notation: a parameter that holds a function (`fn:(a => b)`) has no head, and an anonymous literal is typed with the item form without a name: `:(number => number)=(x => x 1 +)`.
+One converts mechanically into the other: drop the value names, and move the result after `=>`. Literals need the second notation: a parameter that holds a function (`fn:{a => b}`) has no head, and an anonymous literal is typed with the item form without a name: `:{number => number}={x => x 1 +}`.
 
 ## Open questions
 
@@ -57,11 +68,12 @@ One converts mechanically into the other: drop the value names, and move the res
 
 - **Equality in patterns.** `n n range` would need a repeated name to mean "the same value". It's useful, but it's a new kind of pattern. Guards (`?[...]`) or clauses with conditions may cover it.
 - **Clauses that differ only in type, and specificity.** Is `n:number` more specific than `x`? Yes. Is `[x:number...]` more specific than `[x xs...]`? They aren't comparable: one requires numbers, the other at least one item. Both match `[1 2]`, so they're ambiguous. We need clear rules for structures.
-- **Closures.** `n adder => (x => x n +)` puts `n` in when `adder` runs, as quotations do today. What about a variable whose value is a function inside a literal: is it data or a call? With "variables push", it's data, so `(=> f .)` calls it.
+- **Closures.** `n adder => {x => x n +}` puts `n` in when `adder` runs, as quotations do today. What about a variable whose value is a function inside a literal: is it data or a call? With "variables push", it's data, so `{f .}` calls it.
 - **Types worked out for untyped code.** Inputs come from the patterns, and results from simulating the body. Recursion needs a starting guess, or a declared type to stop it.
-- **Equality of functions.** Is `(x => x) (x => x) ==` true? Comparing code is fragile. Probably only the same named function, or never.
+- **Equality of functions.** Is `{x => x} {x => x} ==` true? Comparing code is fragile. Probably only the same named function, or never.
 - **The `:` operator** (set a field) is no longer needed once objects are builders. `::` might go too, since `[x xs...]` builds the list.
 - **How deep a type matcher goes.** If a type in an input pattern is a matcher, but only its outer type is checked at runtime, then `xs:[number...] f` and `xs:[string...] f` both just mean "a list" when running. Those two clauses are ambiguous, which is an error before running. To choose by the items, write a value pattern, `xs=[:number...]`, which checks every item. Is that clear enough, or does it surprise?
+- **Is `void` still needed?** `<>` says the same thing. Keep `void` as a readable name for `<>`, or have only one?
 - **Errors inside builders.** A position plus the stack works today. Inside a builder, the error should also say which builder is open.
 
 ## A type per definition, before running
