@@ -17,7 +17,8 @@ typedef enum {
 
     // Literals and words, in patterns and bodies
     N_NAME,         // a name or an operator: in a body, a variable or a call
-    N_QNAME,        // 'name: a function or operator as a value
+    N_QNAME,        // 'name: a function, operator or accessor as a value
+    N_ACCESS,       // .x: reads the field x of the object on top
     N_TAG,          // #name
     N_NUMBER,
     N_STRING,

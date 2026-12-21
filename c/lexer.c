@@ -135,6 +135,7 @@ Token lexer_next(Lexer *lx) {
             while (is_symbol(*lx->pos)) advance(lx);
         } else if (*lx->pos == '.') {
             advance(lx);
+            while (is_name_char(*lx->pos)) advance(lx);     // '.x: an accessor
         } else {
             Token t = make(lx, T_ERROR, start, line, col);
             t.error = "' needs a function or operator name after it";
@@ -159,6 +160,10 @@ Token lexer_next(Lexer *lx) {
             return make(lx, T_ELLIPSIS, start, line, col);
         }
         advance(lx);
+        if (is_name_start(*lx->pos)) {      // .x
+            while (is_name_char(*lx->pos)) advance(lx);
+            return make(lx, T_ACCESS, start, line, col);
+        }
         return make(lx, T_DOT, start, line, col);
     }
 
@@ -208,6 +213,7 @@ const char *tok_kind_name(TokKind kind) {
         case T_SEMI: return "';'";
         case T_UNDERSCORE: return "'_'";
         case T_DOT: return "'.'";
+        case T_ACCESS: return "an accessor";
         case T_ELLIPSIS: return "'...'";
     }
     return "?";

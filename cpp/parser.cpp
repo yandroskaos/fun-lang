@@ -435,6 +435,9 @@ private:
             case Tok::Dot:
                 advance();
                 return token_node(NodeKind::Name, t);
+            case Tok::Access:
+                advance();
+                return token_node(NodeKind::Access, t);
             case Tok::Ellipsis:
                 advance();
                 return node(NodeKind::Spread, t);

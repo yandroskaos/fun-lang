@@ -21,7 +21,8 @@ enum class NodeKind {
 
     // Literals and words, in patterns and bodies
     Name,         // a name or an operator: in a body, a variable or a call
-    QName,        // 'name: a function or operator as a value
+    QName,        // 'name: a function, operator or accessor as a value
+    Access,       // .x: reads the field x of the object on top
     Tag,          // #name
     Number,
     String,

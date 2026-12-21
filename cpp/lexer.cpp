@@ -118,6 +118,7 @@ Token Lexer::next() {
             while (is_symbol(at())) advance();
         } else if (at() == '.') {
             advance();
+            while (is_name_char(at())) advance();     // '.x: an accessor
         } else {
             return fail("' needs a function or operator name after it", start, line, col);
         }
@@ -142,6 +143,10 @@ Token Lexer::next() {
             return make(Tok::Ellipsis, start, line, col);
         }
         advance();
+        if (is_name_start(at())) {      // .x
+            while (is_name_char(at())) advance();
+            return make(Tok::Access, start, line, col);
+        }
         return make(Tok::Dot, start, line, col);
     }
 
@@ -187,6 +192,7 @@ std::string_view describe(Tok kind) {
         case Tok::Semi: return "';'";
         case Tok::Underscore: return "'_'";
         case Tok::Dot: return "'.'";
+        case Tok::Access: return "an accessor";
         case Tok::Ellipsis: return "'...'";
     }
     return "?";

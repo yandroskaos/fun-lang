@@ -12,7 +12,7 @@ enum class Tok {
     Eof, Error,
     Number, String,
     Id,          // name: letters, digits, "_" (true and false too: the parser makes them booleans)
-    QName,       // 'name, 'sym or '.: a function or operator as a value
+    QName,       // 'name, 'sym, '. or '.x: a function, operator or accessor as a value
     Tag,         // #name
     Sym,         // a run of symbol characters <>=+-*/%!&| other than the three below: an operator name
     Arrow,       // =>
@@ -21,6 +21,7 @@ enum class Tok {
     LBrack, RBrack, LParen, RParen, LBrace, RBrace,
     Colon, Semi, Underscore,
     Dot,         // .
+    Access,      // .x: a field accessor ("." stuck to a name)
     Ellipsis     // ...
 };
 

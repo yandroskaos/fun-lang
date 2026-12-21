@@ -82,6 +82,7 @@ void node_print(FILE *out, const Node *n) {
             break;
         case N_NAME:
         case N_QNAME:
+        case N_ACCESS:
         case N_TAG:
         case N_NUMBER:
         case N_STRING:

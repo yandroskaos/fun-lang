@@ -8,7 +8,7 @@ typedef enum {
     T_EOF, T_ERROR,
     T_NUMBER, T_STRING,
     T_ID,          // name: letters, digits, "_" (true and false too: the parser makes them booleans)
-    T_QNAME,       // 'name, 'sym or '.: a function or operator as a value
+    T_QNAME,       // 'name, 'sym, '. or '.x: a function, operator or accessor as a value
     T_TAG,         // #name
     T_SYM,         // a run of symbol characters <>=+-*/%!&| other than the three below: an operator name
     T_ARROW,       // =>
@@ -17,6 +17,7 @@ typedef enum {
     T_LBRACK, T_RBRACK, T_LPAREN, T_RPAREN, T_LBRACE, T_RBRACE,
     T_COLON, T_SEMI, T_UNDERSCORE,
     T_DOT,         // .
+    T_ACCESS,      // .x: a field accessor ("." stuck to a name)
     T_ELLIPSIS     // ...
 } TokKind;
 

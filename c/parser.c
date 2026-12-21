@@ -431,6 +431,9 @@ static Node *parse_expr(Parser *p) {
         case T_DOT:
             advance(p);
             return token_node(N_NAME, t);
+        case T_ACCESS:
+            advance(p);
+            return token_node(N_ACCESS, t);
         case T_ELLIPSIS:
             advance(p);
             return node_new(N_SPREAD, t.line, t.col);

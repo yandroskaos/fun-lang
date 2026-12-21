@@ -81,6 +81,7 @@ void print(std::ostream &out, const Node *node) {
             break;
         case NodeKind::Name:
         case NodeKind::QName:
+        case NodeKind::Access:
         case NodeKind::Tag:
         case NodeKind::Number:
         case NodeKind::String:
