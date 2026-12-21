@@ -71,6 +71,17 @@ One converts mechanically into the other: drop the value names, and move the res
 |---|---|---|
 | 1 | Can programs add clauses to operators, such as `+` for vectors? | `5-functions.fun` |
 
+## Open discussions
+
+Whole topics with a proposal on the table, but nothing agreed yet.
+
+- **Homoiconicity.** Separating `[ ]` (data) and `{ }` (code) loses Joy's "a quotation is a list". The proposal is to get it back explicitly, with lossless conversions in the same mirrored syntax:
+  - quasiquotation already exists: `n adder => {x => x n +}`
+  - `ops compile => {ops...}` turns a list into code, where a function in code position is called
+  - the pattern `{items...} decompile => items` turns code into a list
+
+  There are two levels. The first is code with no inputs, where the data form is a list, which is cheap. The second is code with clauses, which needs a data form with tags for names, as macros would. Open edges: typing `compile`, closures losing their names, whether named functions can be decompiled, and `eval` of strings. See `7-homoiconicity.fun`.
+
 ## Threads to keep thinking about
 
 - **Clauses that differ only in type, and specificity.** Is `n:number` more specific than `x`? Yes. Is `[x:number...]` more specific than `[x xs...]`? They aren't comparable: one requires numbers, the other at least one item. Both match `[1 2]`, so they're ambiguous. We need clear rules for structures.
