@@ -107,6 +107,48 @@ n:number half:number => n 2 / ;               // agrees
 twoOps => ['+ '*] ;
 
 // ---------------------------------------------------------------
+// Verbs and nouns: ' binds a verb, a plain name binds a noun
+// ---------------------------------------------------------------
+// A verb calls when named and pushes with ': sq calls, 'sq pushes.
+// A noun pushes when named, and calls with .: fn pushes, fn . calls.
+// Every place that binds a name follows the same rule:
+//   'fact = {...} ;          a top-level verb (and the defined name in a head, n fact => ..., is always a verb)
+//   'fn in a pattern         a local verb: in the body, fn calls it and 'fn pushes it
+//   fn in a pattern          a local noun, as before: fn pushes it, fn . calls it
+
+// map with a local verb: no "fn ." noise, and local functions work like global ones
+[]        _   mapV => [] ;
+[x xs...] 'fn mapV => [x fn  xs 'fn mapV...] ;
+
+// The same with a noun, still valid
+[x xs...] fn mapN => [x fn .  xs fn mapN...] ;
+
+// Types follow the same rule: 'fn:{a => b} types the function, as 'fact : {...} does
+[x:a xs:a...] 'fn:{a => b} mapT:[b...] => [x fn  xs 'fn mapT...] ;
+
+// At runtime, a 'fn pattern only matches functions: a check on the input, not a promise.
+// 'x when x is a noun is an error: only verbs have a ' form, a noun is already a value.
+
+// ---------------------------------------------------------------
+// Constants are verbs with no inputs
+// ---------------------------------------------------------------
+// Calling a verb with no inputs pushes what it leaves, which is what a constant does,
+// so there are no top-level nouns: every top-level name is a verb.
+pi => 3.14159 ;
+pi:number => 3.14159 ;                    // with the type of what it leaves
+'pi : {=> number} ;                       // the type of the whole function: no inputs, one number
+'pi = {3.14159} ;                         // the same as pi => 3.14159 ;
+
+r area => pi r r * * ;                    // pi pushes 3.14159
+constants => ['pi 'e] ;                   // 'pi is the function, as for any verb
+
+// A constant that holds a function is a verb that leaves a function:
+square => {x => x x *} ;                  // square pushes the function, square . calls it
+
+// A verb with no inputs runs every time it's named, as any verb does. main is one, and it has effects,
+// so it can't be cached in general; an optimizer may compute a pure one once.
+
+// ---------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------
 //   x:t before the name        the type of an input
@@ -116,4 +158,6 @@ twoOps => ['+ '*] ;
 //   rec                        the function literal it is in
 //   several signatures         a set, chosen like clauses; every type that applies must hold
 //   '+                         operators are built-in functions with symbolic names
+//   'fn in a pattern           a local verb: fn calls it, 'fn pushes it; a plain fn is a noun
+//   pi => 3.14159 ;            constants are verbs with no inputs; every top-level name is a verb
 //   clauses from any form      they all join the same set
