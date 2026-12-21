@@ -29,7 +29,7 @@ Exploration on the `redesign` branch. The `.fun` files here are **sketches**: no
 
 These read best so far. None of them is final.
 
-- **Lists are data, and only `{ ... }` runs.** Lists can then be **builders**: `[1 2 +]` builds `[3]`, and `...` in a body spreads a list, mirroring the patterns. Objects work the same way: `(v= v fn .  l= l fn map)`. See `2-code-or-data.fun` and `4-list-builder.fun`.
+- **Lists are data, and only `{ ... }` runs.** Lists can then be **builders**: `[1 2 +]` builds `[3]`, and `...` in a body spreads a list, mirroring the patterns. Objects work the same way: `(v= v fn .  l= l fn map)`. A field's code runs until the next `key=` or `name...`, both seen with two tokens of lookahead, so `(a= a 1 +  rest...)` spreads `rest` after the field. Later keys replace earlier ones. `rest` isn't reserved: any name works, as in patterns. See `2-code-or-data.fun` and `4-list-builder.fun`.
 - **A function is one name, with at most one type, and a set of clauses.** Every form adds to it: `'fact : type ;`, `0 fact => 1 ;`, `'fact = {0 => 1 ; n => ...} ;`. These are equivalent. See `5-functions.fun`.
 - **`fact` is the call, and `'fact` is the function value.** So the whole-function type goes on `'fact`, and in a head `fact:number` types what the call leaves. `<u t>` means several values, and `<>` means none.
 - **`rec` is the function literal it's in.** It behaves like a function name: `rec` calls it and `'rec` pushes it.
@@ -91,7 +91,7 @@ Whole topics with a proposal on the table, but nothing agreed yet.
 - **Closures.** `n adder => {x => x n +}` puts `n` in when `adder` runs, as quotations do today. A variable holding a function, inside a literal, pushes it (`{f .}` calls it); how that fits with splicing is part of the homoiconicity discussion.
 - **Types worked out for untyped code.** Inputs come from the patterns, and results from simulating the body. Recursion needs a starting guess, or a declared type to stop it.
 - **Equality of functions.** Is `{x => x} {x => x} ==` true? Comparing code is fragile. Probably only the same named function, or never.
-- **The `:` operator** (set a field) is no longer needed once objects are builders. `::` might go too, since `[x xs...]` builds the list.
+- **The `:` operator** (set a field) is no longer needed once objects are builders. `::` is gone: `:` starts a type in the new grammar, and `[x xs...]` builds the list.
 - **Tags across modules.** Two modules that both use `#circle` share the tag. If modules come, tags could be qualified by module.
 - **Field access.** Patterns take objects apart, but is there a way to read one field in a body without a helper function?
 - **Is `void` still needed?** `<>` says the same thing. Keep `void` as a readable name for `<>`, or have only one?

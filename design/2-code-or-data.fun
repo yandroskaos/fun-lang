@@ -3,15 +3,16 @@
 
 // ---------------------------------------------------------------
 // A) Lists are code, as today: [x 1 +] is both a list and a quotation
+//    (commented out: it's the old language, and "::" can't exist in the new grammar, where ":" starts a type)
 // ---------------------------------------------------------------
-true  then _    branchA => then . ;
-false _    else branchA => else . ;
-
-[]        _  filterA => [] ;
-[x xs...] fn filterA => x fn . [x xs fn filterA ::] [xs fn filterA] branchA ;
-
-mainA => [1 2 3 4] [2 % 0 ==] filterA show
-         [1 +] show ;                  // data or code? The language can't tell, and neither can the type checker
+// true  then _    branchA => then . ;
+// false _    else branchA => else . ;
+//
+// []        _  filterA => [] ;
+// [x xs...] fn filterA => x fn . [x xs fn filterA ::] [xs fn filterA] branchA ;
+//
+// mainA => [1 2 3 4] [2 % 0 ==] filterA show
+//          [1 +] show ;                  // data or code? The language can't tell, and neither can the type checker
 
 // ---------------------------------------------------------------
 // B) Lists are data; only function literals {...} run
@@ -20,10 +21,10 @@ true  then _    if => then . ;
 false _    else if => else . ;
 
 []        _  filter => [] ;
-[x xs...] fn filter => x fn . {x xs fn filter ::} {xs fn filter} if ;
+[x xs...] fn filter => x fn . {[x xs fn filter...]} {xs fn filter} if ;
 
 // With clauses in the literal, if isn't even needed
-[x xs...] fn filter2 => x fn . {true => x xs fn filter2 :: ; false => xs fn filter2} . ;
+[x xs...] fn filter2 => x fn . {true => [x xs fn filter2...] ; false => xs fn filter2} . ;
 []        _  filter2 => [] ;
 
 mainB => [1 2 3 4] {n => n 2 % 0 ==} filter show

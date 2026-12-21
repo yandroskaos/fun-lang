@@ -47,7 +47,9 @@ i n range => [i  i 1 + n range...] ;
 ()      _  mapTree => () ;
 (v l r) fn mapTree => (v= v fn .  l= l fn mapTree  r= r fn mapTree) ;
 
-// Spreading an object inside an object builder: the mirror of (a rest...) in patterns
+// Spreading an object inside an object builder: the mirror of (a rest...) in patterns.
+// A field's code runs until the next key= or name... (both seen with two tokens of lookahead),
+// so a spread can go anywhere. Later keys replace earlier ones, as in JavaScript's {...rest, a: 1}.
 (a rest...) incrementA => (a= a 1 +  rest...) ;
 
 main => [1 2] [3] concat show
@@ -78,7 +80,9 @@ main => [1 2] [3] concat show
 //    so the result widens to [a...] instead of a fixed tuple.
 //
 // 6. Objects: each field must leave exactly one value ((a= ) and (a= 1 2) are errors),
-//    a key can't repeat ((a=1 a=2)), and (rest... b=2) spreads an object.
+//    a key can't repeat ((a=1 a=2)), and (rest... b=2) spreads an object, anywhere in the builder.
+//    So name... at the top of an object builder is always an object spread: a field that wants to spread a list
+//    on the stack writes it inside brackets or a block, as in (sum= {pair... +} .).
 //
 // 7. "..." on something that isn't a list is a type error; on an object, only inside an object builder.
 //
