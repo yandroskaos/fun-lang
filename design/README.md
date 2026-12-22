@@ -77,6 +77,7 @@ One converts mechanically into the other: drop the value names, and move the res
 
 Whole topics with a proposal on the table, but nothing agreed yet.
 
+- **Layers.** A small untyped Core (Forth with quotations as lists, immutable values and local slots), with Fun, types and notations as layers defined by translation into it. See `layers.md`.
 - **Homoiconicity.** Separating `[ ]` (data) and `{ }` (code) loses Joy's "a quotation is a list". The proposal is to get it back explicitly, with lossless conversions in the same mirrored syntax:
   - quasiquotation already exists: `n adder => {x => x n +}`
   - `ops compile => {ops...}` turns a list into code, where a function in code position is called
