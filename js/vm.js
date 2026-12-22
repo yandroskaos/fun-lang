@@ -274,7 +274,28 @@ function compileClause(patternItems, bodyKids, at) {
     }
     const code = []
     for (const kid of bodyKids) compileExpr(kid, code)
-    return { arity: patterns.length, patterns, eqCount, code, line: at.line, col: at.col }
+    return { arity: patterns.length, patterns, eqCount, bound: seen, code, line: at.line, col: at.col }
+}
+
+// The names a literal's clauses use and don't bind, nested literals included. rec is always the literal's own.
+function freeNames(clauses) {
+    const out = new Set()
+    for (const c of clauses) {
+        const add = name => { if (name !== "rec" && !c.bound.has(name)) out.add(name) }
+        for (const i of c.code) {
+            if (i.op === "word" || i.op === "qname") add(i.name)
+            if (i.op === "closure") for (const name of i.clauses.free) add(name)
+        }
+    }
+    return out
+}
+
+function compileFunction(n) {
+    const clauses = n.kind === "Block"
+        ? [compileClause([], n.kids, n)]
+        : n.kids.map(c => compileClause(c.a.kids, c.b.kids, c))
+    clauses.free = freeNames(clauses)
+    return clauses
 }
 
 const ins = (op, n, extra = {}) => ({ op, line: n.line, col: n.col, ...extra })
@@ -307,10 +328,8 @@ function compileExpr(n, code) {
             compileObjectBuilder(n, code)
             return
         case "Func":
-            code.push(ins("closure", n, { clauses: n.kids.map(c => compileClause(c.a.kids, c.b.kids, c)) }))
-            return
         case "Block":
-            code.push(ins("closure", n, { clauses: [compileClause([], n.kids, n)] }))
+            code.push(ins("closure", n, { clauses: compileFunction(n) }))
             return
         case "Typed":                       // :type=value: the type is a promise
             compileExpr(n.b, code)
@@ -890,9 +909,15 @@ class VM {
                     st.push(new Obj(b.tag || b.spreadTag, fields))
                     break
                 }
-                case "closure":
-                    st.push(new Fn(null, i.clauses, f.env, true))
+                case "closure": {
+                    // A literal that uses none of the names bound around it needs no Env: it doesn't keep the
+                    // caller's alive. The Envs around an instruction always bind the same names, so the answer is
+                    // worked out once.
+                    if (i.captures === undefined)
+                        i.captures = !!f.env && [...i.clauses.free].some(name => f.env.lookup(name))
+                    st.push(new Fn(null, i.clauses, i.captures ? f.env : null, true))
                     break
+                }
                 default:
                     throw new Error("unknown instruction " + i.op)
             }
