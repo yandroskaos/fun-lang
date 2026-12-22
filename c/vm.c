@@ -311,7 +311,8 @@ static const Value *obj_find(const Obj *o, const Name *key) {
     return NULL;
 }
 
-// A native clause reads its inputs in place on the stack and leaves at most one result
+// A native clause reads its inputs in place on the stack and leaves at most one result. out is where the result
+// goes: the slot of its first input, so a native reads all its inputs before it writes the result.
 enum { NATIVE_NOTHING, NATIVE_VALUE, NATIVE_NO_MATCH };
 typedef int (*NativeFn)(const Value *args, Value *out, const void *data);
 
@@ -335,21 +336,17 @@ struct Fn {
     Native native;
 };
 
-typedef struct {
-    const Name *name;
-    Value value;
-    bool verb;
-} Binding;
-
-// The bindings of one clause: inline up to six, so most calls allocate nothing but their Env
+// The values one clause binds, a slot per name, its slots known when it's compiled: inline up to six, so most
+// calls allocate nothing but their Env. The parent is the Env of the clause around it, for a literal that uses it.
 #define ENV_INLINE 6
+#define V_UNBOUND 0xFF       // the kind of a slot not bound yet: never a value
 
 struct Env {
     GcObj h;
     Env *parent;
     uint32_t count, extra_cap;
-    Binding small[ENV_INLINE];
-    Binding *extra;
+    Value small[ENV_INLINE];
+    Value *extra;
 };
 
 // A free list per kind of object: objects are made and dropped all the time
@@ -484,37 +481,16 @@ static void release_env(Env *e) {
     if (e && !e->h.listed) free_object(&e->h);
 }
 
-static void env_clear(Env *e) { e->count = 0; }
+static Value *env_slot(Env *e, uint32_t k) { return k < ENV_INLINE ? &e->small[k] : &e->extra[k - ENV_INLINE]; }
 
-static void env_push(Env *e, Binding b) {
-    if (e->count < ENV_INLINE) {
-        e->small[e->count++] = b;
-        return;
+// Ready for a clause with n slots, none bound yet
+static void env_reset(Env *e, uint32_t n) {
+    if (n > ENV_INLINE && n - ENV_INLINE > e->extra_cap) {
+        e->extra_cap = n - ENV_INLINE;
+        e->extra = xrealloc(e->extra, sizeof(Value) * e->extra_cap);
     }
-    uint32_t k = e->count - ENV_INLINE;
-    if (k == e->extra_cap) {
-        e->extra_cap = e->extra_cap ? e->extra_cap * 2 : 8;
-        e->extra = xrealloc(e->extra, sizeof(Binding) * e->extra_cap);
-    }
-    e->extra[k] = b;
-    e->count++;
-}
-
-static const Binding *env_find(const Env *e, const Name *name) {
-    uint32_t n = e->count < ENV_INLINE ? e->count : ENV_INLINE;
-    for (uint32_t i = 0; i < n; i++)
-        if (e->small[i].name == name) return &e->small[i];
-    for (uint32_t i = ENV_INLINE; i < e->count; i++)
-        if (e->extra[i - ENV_INLINE].name == name) return &e->extra[i - ENV_INLINE];
-    return NULL;
-}
-
-static const Binding *env_lookup(const Env *e, const Name *name) {
-    for (; e; e = e->parent) {
-        const Binding *b = env_find(e, name);
-        if (b) return b;
-    }
-    return NULL;
+    e->count = n;
+    for (uint32_t k = 0; k < n; k++) env_slot(e, k)->kind = V_UNBOUND;
 }
 
 typedef VEC(GcObj *) Work;
@@ -554,7 +530,7 @@ static void trace(const GcObj *o, Work *w) {
         case G_ENV: {
             const Env *e = (const Env *)o;
             for (uint32_t i = 0; i < e->count; i++)
-                work_value(w, i < ENV_INLINE ? e->small[i].value : e->extra[i - ENV_INLINE].value);
+                work_value(w, i < ENV_INLINE ? e->small[i] : e->extra[i - ENV_INLINE]);   // unbound: not a heap kind
             if (e->parent) VEC_PUSH(*w, &e->parent->h);
             break;
         }
@@ -735,10 +711,10 @@ static char *show(Value v, bool top) {
 
 typedef struct Sub Sub;
 
-// bind: the name it binds (null for _); verb: bound with ' (only matches functions);
+// slot: where the value goes in the clause's Env (-1 for _); verb: bound with ' (only matches functions);
 // type: a type node to match; sub: a literal, a structure or another name
 typedef struct {
-    const Name *bind;
+    int slot;
     bool verb;
     const Node *type;
     Sub *sub;
@@ -756,7 +732,7 @@ typedef enum { S_LIT, S_ALIAS, S_LIST, S_OBJECT } SubKind;
 struct Sub {
     SubKind kind;
     Value lit;
-    const Name *alias;
+    int alias_slot;                  // =name
     Patterns before, after;          // lists
     Pattern rest;                    // lists and objects
     bool has_rest;
@@ -765,7 +741,7 @@ struct Sub {
 };
 
 typedef enum {
-    OP_PUSH, OP_WORD, OP_QNAME, OP_APPLY, OP_ACCESS, OP_SPREAD, OP_MARK, OP_LIST,
+    OP_PUSH, OP_LOCAL, OP_WORD, OP_QLOCAL, OP_QNAME, OP_APPLY, OP_ACCESS, OP_SPREAD, OP_MARK, OP_LIST,
     OP_OBJ_BEGIN, OP_OBJ_SPREAD, OP_OBJ_TAG, OP_FIELD, OP_OBJ_END, OP_CLOSURE
 } Op;
 
@@ -773,9 +749,10 @@ typedef struct {
     Op op;
     Pos at;
     Value value;                 // Push
-    const Name *sym;             // Word, QName, Access, Field: the name
+    const Name *sym;             // Local, Word, QLocal, QName, Access, Field: the name
     Clauses *clauses;            // Closure
-    signed char captures;        // Closure: whether it needs the Env, once worked out (-1 before)
+    uint32_t depth, slot;        // Local, QLocal: how many Envs up the name is bound, and its slot there
+    bool verb;                   // Local, QLocal: bound with '
 } Ins;
 
 typedef VEC(Ins) Code;
@@ -788,7 +765,8 @@ typedef struct Clause {
     size_t arity;
     Patterns patterns;
     int eq_count;                // repeated names: each repetition is an equality, more specific
-    NameList bound;              // the names its patterns bind
+    uint32_t slots;              // the size of its Env: a slot per name it binds
+    int rec_slot;                // a literal's clause: where rec goes (-1 if it has none)
     Code code;
     Pos at;
 } Clause;
@@ -812,7 +790,7 @@ typedef struct {
 struct Clauses {
     Clause *items;
     size_t len, cap;
-    NameList free;               // a literal's: the names it uses and doesn't bind, rec aside
+    bool captures;               // a literal's: it uses a name bound around it, so keeps the Env it's made in
     bool indexed;                // the index was worked out (it may not be worth having)
     ClauseIndex *index;
 };
@@ -831,95 +809,140 @@ static bool literal_value(const Node *n, bool permanent, Value *out) {
 }
 
 // ---------------------------------------------------------------------------
+// Scopes: every name is resolved while compiling, to a slot in the Env of its clause or of one around it
+// ---------------------------------------------------------------------------
+
+// The names one clause binds, by slot. Scopes nest as literals do.
+typedef struct Scope {
+    NameList names;
+    VEC(bool) verbs;
+    int eq_count;                // names bound again: each repetition is an equality
+    Clauses *owner;              // the literal the clause belongs to (null at the top level)
+    struct Scope *parent;
+} Scope;
+
+static int scope_find(const Scope *s, const Name *name) {
+    for (size_t k = 0; k < s->names.len; k++)
+        if (s->names.items[k] == name) return (int)k;
+    return -1;
+}
+
+// The slot for a name a pattern binds: a name bound again in the same clause means the same value
+static int scope_bind(Scope *s, const Name *name, bool verb) {
+    int slot = scope_find(s, name);
+    if (slot >= 0) {
+        s->eq_count++;
+        return slot;
+    }
+    VEC_PUSH(s->names, name);
+    VEC_PUSH(s->verbs, verb);
+    return (int)s->names.len - 1;
+}
+
+// Where a name used in a body is bound: how many Envs up, and in which slot. False for a global.
+// Each literal the name crosses on the way out uses a name bound around it, so it keeps the Env it's made in.
+static bool resolve(const Scope *s, const Name *name, Ins *i) {
+    uint32_t depth = 0;
+    for (const Scope *t = s; t; t = t->parent, depth++) {
+        int k = scope_find(t, name);
+        if (k < 0) continue;
+        for (const Scope *u = s; u != t; u = u->parent) u->owner->captures = true;
+        i->depth = depth;
+        i->slot = (uint32_t)k;
+        i->verb = t->verbs.items[k];
+        return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
 // Compiling patterns
 // ---------------------------------------------------------------------------
 
-static Sub *compile_sub(const Node *v, NameList *names);
+static Sub *compile_sub(const Node *v, Scope *s);
 
-static Pattern compile_pattern(const Node *item, NameList *names) {
-    Pattern p = {0};
-    p.type = item->a;
+static Pattern compile_pattern(const Node *item, Scope *s) {
+    Pattern p = {-1, false, item->a, NULL};
+    const Name *name = NULL;
     if (item->text) {
         if (item->text[0] == '\'') {
-            p.bind = intern(item->text + 1);
+            name = intern(item->text + 1);
             p.verb = true;
         } else if (strcmp(item->text, "_") != 0) {
-            p.bind = intern(item->text);
+            name = intern(item->text);
         }
     }
-    if (item->b) p.sub = compile_sub(item->b, names);
-    if (p.bind) VEC_PUSH(*names, p.bind);
+    if (item->b) p.sub = compile_sub(item->b, s);
+    if (name) p.slot = scope_bind(s, name, p.verb);
     return p;
 }
 
-static Sub *compile_sub(const Node *v, NameList *names) {
+static Sub *compile_sub(const Node *v, Scope *s) {
     Value lit;
     if (literal_value(v, true, &lit)) {
-        Sub *s = xcalloc(sizeof(Sub));
-        s->kind = S_LIT;
-        s->lit = lit;
-        return s;
+        Sub *sub = xcalloc(sizeof(Sub));
+        sub->kind = S_LIT;
+        sub->lit = lit;
+        return sub;
     }
     switch (v->kind) {
         case N_ANY:
             return NULL;
         case N_NAME: {               // =name: binds the same value under another name
-            Sub *s = xcalloc(sizeof(Sub));
-            s->kind = S_ALIAS;
-            s->alias = intern(v->text);
-            VEC_PUSH(*names, s->alias);
-            return s;
+            Sub *sub = xcalloc(sizeof(Sub));
+            sub->kind = S_ALIAS;
+            sub->alias_slot = scope_bind(s, intern(v->text), false);
+            return sub;
         }
         case N_LIST: {
-            Sub *s = xcalloc(sizeof(Sub));
-            s->kind = S_LIST;
+            Sub *sub = xcalloc(sizeof(Sub));
+            sub->kind = S_LIST;
             for (int i = 0; i < v->count; i++) {
                 const Node *kid = v->kids[i];
                 if (kid->kind == N_REPEAT) {
-                    if (s->has_rest) fail(kid, "a list pattern can have only one ...");
-                    s->has_rest = true;
-                    s->rest = compile_pattern(kid->a, names);
-                } else if (s->has_rest) {
-                    VEC_PUSH(s->after, compile_pattern(kid, names));
+                    if (sub->has_rest) fail(kid, "a list pattern can have only one ...");
+                    sub->has_rest = true;
+                    sub->rest = compile_pattern(kid->a, s);
+                } else if (sub->has_rest) {
+                    VEC_PUSH(sub->after, compile_pattern(kid, s));
                 } else {
-                    VEC_PUSH(s->before, compile_pattern(kid, names));
+                    VEC_PUSH(sub->before, compile_pattern(kid, s));
                 }
             }
-            return s;
+            return sub;
         }
         case N_OBJECT: {
-            Sub *s = xcalloc(sizeof(Sub));
-            s->kind = S_OBJECT;
+            Sub *sub = xcalloc(sizeof(Sub));
+            sub->kind = S_OBJECT;
             for (int i = 0; i < v->count; i++) {
                 const Node *kid = v->kids[i];
                 if (kid->kind == N_REPEAT) {
-                    if (s->has_rest) fail(kid, "an object pattern can have only one ...");
-                    s->has_rest = true;
-                    s->rest = compile_pattern(kid->a, names);
+                    if (sub->has_rest) fail(kid, "an object pattern can have only one ...");
+                    sub->has_rest = true;
+                    sub->rest = compile_pattern(kid->a, s);
                 } else if (!kid->text && kid->b && kid->b->kind == N_TAG) {
-                    s->tag = intern(kid->b->text);
+                    sub->tag = intern(kid->b->text);
                 } else if (kid->text && strcmp(kid->text, "_") != 0 && kid->text[0] != '\'') {
                     // (x): key x, bound to x; (x=p): bound to p; (x=0), (pos=(...)): the field must match
                     const Name *key = intern(kid->text);
-                    Pattern p = {0};
-                    p.bind = key;
-                    p.type = kid->a;
+                    const Name *name = key;
+                    Pattern p = {-1, false, kid->a, NULL};
                     if (kid->b && kid->b->kind == N_NAME) {
-                        p.bind = intern(kid->b->text);
+                        name = intern(kid->b->text);
                     } else if (kid->b) {
-                        p.bind = NULL;
-                        p.sub = compile_sub(kid->b, names);
+                        name = NULL;
+                        p.sub = compile_sub(kid->b, s);
                     }
-                    if (p.bind) VEC_PUSH(*names, p.bind);
-                    for (size_t f = 0; f < s->fields.len; f++)
-                        if (s->fields.items[f].key == key) fail(kid, "the key %s appears twice", kid->text);
+                    if (name) p.slot = scope_bind(s, name, false);
+                    for (size_t f = 0; f < sub->fields.len; f++)
+                        if (sub->fields.items[f].key == key) fail(kid, "the key %s appears twice", kid->text);
                     SubField field = {key, p};
-                    VEC_PUSH(s->fields, field);
+                    VEC_PUSH(sub->fields, field);
                 } else {
                     fail(kid, "an object pattern holds keys, a tag and one ...");
                 }
             }
-            return s;
+            return sub;
         }
         default:
             fail(v, "this kind of pattern isn't supported yet");
@@ -931,7 +954,7 @@ static Sub *compile_sub(const Node *v, NameList *names) {
 // Compiling bodies to instructions
 // ---------------------------------------------------------------------------
 
-static void compile_expr(const Node *n, Code *code);
+static void compile_expr(const Node *n, Code *code, Scope *s);
 
 static bool name_listed(const NameList *list, const Name *name) {
     for (size_t i = 0; i < list->len; i++)
@@ -939,46 +962,29 @@ static bool name_listed(const NameList *list, const Name *name) {
     return false;
 }
 
-static Clause compile_clause(Node *const *items, int count, Node *const *body, int body_count, const Node *at) {
+// literal: the clause belongs to a function literal, so it binds rec
+static Clause compile_clause(Node *const *items, int count, Node *const *body, int body_count, const Node *at,
+                             Scope *parent, Clauses *owner, bool literal) {
     Clause c = {0};
-    NameList names = {0};
-    for (int i = 0; i < count; i++) VEC_PUSH(c.patterns, compile_pattern(items[i], &names));
+    Scope s = {0};
+    s.parent = parent;
+    s.owner = owner;
+    for (int i = 0; i < count; i++) VEC_PUSH(c.patterns, compile_pattern(items[i], &s));
     c.arity = c.patterns.len;
-    for (size_t i = 0; i < names.len; i++) {
-        if (name_listed(&c.bound, names.items[i])) c.eq_count++;
-        else VEC_PUSH(c.bound, names.items[i]);
-    }
-    free(names.items);
-    for (int i = 0; i < body_count; i++) compile_expr(body[i], &c.code);
+    c.eq_count = s.eq_count;
+    c.rec_slot = literal && scope_find(&s, REC) < 0 ? scope_bind(&s, REC, true) : -1;   // a pattern's rec wins
+    for (int i = 0; i < body_count; i++) compile_expr(body[i], &c.code, &s);
+    c.slots = (uint32_t)s.names.len;
     c.at = (Pos){at->line, at->col};
+    free(s.names.items);
+    free(s.verbs.items);
     return c;
-}
-
-// The names a literal's clauses use and don't bind, nested literals included. rec is always the literal's own.
-static void add_free(NameList *out, const Clause *c, const Name *name) {
-    if (name == REC || name_listed(&c->bound, name) || name_listed(out, name)) return;
-    VEC_PUSH(*out, name);
-}
-
-static NameList free_names(const Clauses *clauses) {
-    NameList out = {0};
-    for (size_t k = 0; k < clauses->len; k++) {
-        const Clause *c = &clauses->items[k];
-        for (size_t j = 0; j < c->code.len; j++) {
-            const Ins *i = &c->code.items[j];
-            if (i->op == OP_WORD || i->op == OP_QNAME) add_free(&out, c, i->sym);
-            if (i->op == OP_CLOSURE)
-                for (size_t f = 0; f < i->clauses->free.len; f++) add_free(&out, c, i->clauses->free.items[f]);
-        }
-    }
-    return out;
 }
 
 static Ins ins(Op op, const Node *n) {
     Ins i = {0};
     i.op = op;
     i.at = (Pos){n->line, n->col};
-    i.captures = -1;
     return i;
 }
 
@@ -986,6 +992,13 @@ static Ins named(Op op, const Node *n, const char *name) {
     Ins i = ins(op, n);
     i.sym = intern(name);
     return i;
+}
+
+// A name in a body: a local (pushed, or called if it's a verb) or a global verb
+static void compile_word(const Node *n, const char *name, Code *code, Scope *s) {
+    Ins i = named(OP_WORD, n, name);
+    if (resolve(s, i.sym, &i)) i.op = OP_LOCAL;
+    VEC_PUSH(*code, i);
 }
 
 static void push_clause(Clauses *clauses, Clause c) {
@@ -999,24 +1012,24 @@ static void push_clause(Clauses *clauses, Clause c) {
     clauses->index = NULL;
 }
 
-static Clauses *compile_function(const Node *n) {
+static Clauses *compile_function(const Node *n, Scope *parent, bool literal) {
     Clauses *clauses = xcalloc(sizeof(Clauses));
     if (n->kind == N_BLOCK) {
-        push_clause(clauses, compile_clause(NULL, 0, n->kids, n->count, n));
+        push_clause(clauses, compile_clause(NULL, 0, n->kids, n->count, n, parent, clauses, literal));
     } else {
         for (int i = 0; i < n->count; i++) {
             const Node *c = n->kids[i];
-            push_clause(clauses, compile_clause(c->a->kids, c->a->count, c->b->kids, c->b->count, c));
+            push_clause(clauses, compile_clause(c->a->kids, c->a->count, c->b->kids, c->b->count, c, parent, clauses,
+                                                literal));
         }
     }
-    clauses->free = free_names(clauses);
     return clauses;
 }
 
 // (tag  spreads...  key= code  name...  key= code ...)
 // Before the first key: code that leaves the tag, and computed spreads (code then ...). Written keys win over
 // spreads wherever they are, and between spreads the later one wins.
-static void compile_object_builder(const Node *n, Code *code) {
+static void compile_object_builder(const Node *n, Code *code, Scope *s) {
     VEC_PUSH(*code, ins(OP_OBJ_BEGIN, n));
     bool before = true;
     NameList keys = {0};
@@ -1028,13 +1041,13 @@ static void compile_object_builder(const Node *n, Code *code) {
             VEC_PUSH(keys, key);
             if (before) VEC_PUSH(*code, ins(OP_OBJ_TAG, kid));
             before = false;
-            for (int j = 0; j < kid->count; j++) compile_expr(kid->kids[j], code);
+            for (int j = 0; j < kid->count; j++) compile_expr(kid->kids[j], code, s);
             VEC_PUSH(*code, named(OP_FIELD, kid, kid->text));
         } else if (kid->kind == N_SPREAD) {
-            if (kid->a) VEC_PUSH(*code, named(OP_WORD, kid->a, kid->a->text));
+            if (kid->a) compile_word(kid->a, kid->a->text, code, s);
             VEC_PUSH(*code, ins(OP_OBJ_SPREAD, kid));
         } else {
-            compile_expr(kid, code);
+            compile_expr(kid, code, s);
         }
     }
     free(keys.items);
@@ -1042,7 +1055,7 @@ static void compile_object_builder(const Node *n, Code *code) {
     VEC_PUSH(*code, ins(OP_OBJ_END, n));
 }
 
-static void compile_expr(const Node *n, Code *code) {
+static void compile_expr(const Node *n, Code *code, Scope *s) {
     Value lit;
     if (literal_value(n, true, &lit)) {
         Ins i = ins(OP_PUSH, n);
@@ -1052,11 +1065,15 @@ static void compile_expr(const Node *n, Code *code) {
     }
     switch (n->kind) {
         case N_NAME:
-            VEC_PUSH(*code, strcmp(n->text, ".") == 0 ? ins(OP_APPLY, n) : named(OP_WORD, n, n->text));
+            if (strcmp(n->text, ".") == 0) VEC_PUSH(*code, ins(OP_APPLY, n));
+            else compile_word(n, n->text, code, s);
             return;
-        case N_QNAME:
-            VEC_PUSH(*code, named(OP_QNAME, n, n->text + 1));
+        case N_QNAME: {              // 'name: a local verb, a global one, an accessor ('.x) or apply ('.)
+            Ins i = named(OP_QNAME, n, n->text + 1);
+            if (n->text[1] != '.' && resolve(s, i.sym, &i)) i.op = OP_QLOCAL;
+            VEC_PUSH(*code, i);
             return;
+        }
         case N_ACCESS:
             VEC_PUSH(*code, named(OP_ACCESS, n, n->text + 1));
             return;
@@ -1065,21 +1082,21 @@ static void compile_expr(const Node *n, Code *code) {
             return;
         case N_LIST:
             VEC_PUSH(*code, ins(OP_MARK, n));
-            for (int k = 0; k < n->count; k++) compile_expr(n->kids[k], code);
+            for (int k = 0; k < n->count; k++) compile_expr(n->kids[k], code, s);
             VEC_PUSH(*code, ins(OP_LIST, n));
             return;
         case N_OBJECT:
-            compile_object_builder(n, code);
+            compile_object_builder(n, code, s);
             return;
         case N_FUNC:
         case N_BLOCK: {
             Ins i = ins(OP_CLOSURE, n);
-            i.clauses = compile_function(n);
+            i.clauses = compile_function(n, s, true);
             VEC_PUSH(*code, i);
             return;
         }
         case N_TYPED:                // :type=value: the type is a promise
-            compile_expr(n->b, code);
+            compile_expr(n->b, code, s);
             return;
         default:
             fail(n, "this can't be run yet");
@@ -1404,7 +1421,14 @@ static Value pop(Pos at) {
     return stack.items[--stack.len];
 }
 
-static void push(Value v) { VEC_PUSH(stack, v); }
+static void grow_stack(void) { VEC_GROW(stack); }
+
+// Inline, so a value goes from registers to the stack: through a copy in memory, the copy is read back right after
+// it's written, field by field, and the CPU stalls until the writes land
+static inline void push(Value v) {
+    if (stack.len == stack.cap) grow_stack();
+    stack.items[stack.len++] = v;
+}
 
 static const Value *field(Value o, const Name *key, Pos at) {
     if (o.kind != V_OBJ) error(at, ".%s needs an object, found %s", key->text, show(o, false));
@@ -1625,7 +1649,7 @@ static void load_clause(const Node *def) {
     const Node *name_item = items->kids[items->count - 1];
     if (!name_item->text || strcmp(name_item->text, "_") == 0 || name_item->b)
         fail(name_item, "a definition ends with the name it defines");
-    Clause c = compile_clause(items->kids, items->count - 1, def->b->kids, def->b->count, def);
+    Clause c = compile_clause(items->kids, items->count - 1, def->b->kids, def->b->count, def, NULL, NULL, false);
     push_clause(verb(name_item->text)->clauses, c);
 }
 
@@ -1663,7 +1687,7 @@ static void load_decl(const Node *def) {
         switch (item->b->kind) {
             case N_FUNC:
             case N_BLOCK: {
-                Clauses *cs = compile_function(item->b);
+                Clauses *cs = compile_function(item->b, NULL, false);
                 for (size_t i = 0; i < cs->len; i++) push_clause(fn->clauses, cs->items[i]);
                 return;
             }
@@ -1714,12 +1738,14 @@ static const char *fn_name(const Fn *fn) { return fn->name ? fn->name : "the fun
 static bool match(const Pattern *p, Value v, Env *b);
 
 // A name seen before in the same clause means the same value
-static bool bind(const Name *name, bool verb_, Value v, Env *b) {
-    if (!name) return true;
-    const Binding *seen = env_find(b, name);
-    if (seen) return equal(seen->value, v);
-    env_push(b, (Binding){name, v, verb_});
-    return true;
+static bool bind(int slot, Value v, Env *b) {
+    if (slot < 0) return true;
+    Value *s = env_slot(b, (uint32_t)slot);
+    if (s->kind == V_UNBOUND) {
+        *s = v;
+        return true;
+    }
+    return equal(*s, v);
 }
 
 static bool match_sub(const Sub *s, Value v, Env *b) {
@@ -1727,7 +1753,7 @@ static bool match_sub(const Sub *s, Value v, Env *b) {
         case S_LIT:
             return equal(s->lit, v);
         case S_ALIAS:
-            return bind(s->alias, false, v, b);
+            return bind(s->alias_slot, v, b);
         case S_LIST: {
             if (v.kind != V_LIST) return false;
             const List *l = v.l;
@@ -1740,8 +1766,8 @@ static bool match_sub(const Sub *s, Value v, Env *b) {
                 if (!match(&s->after.items[i], *list_at(l, tail + i), b)) return false;
             if (!s->has_rest) return true;
             // The type of a repeated item is a promise: at runtime, matchers don't iterate over repetitions
-            if (!s->rest.bind) return true;
-            return bind(s->rest.bind, false, list_value(list_slice(l, s->before.len, tail)), b);
+            if (s->rest.slot < 0) return true;
+            return bind(s->rest.slot, list_value(list_slice(l, s->before.len, tail)), b);
         }
         case S_OBJECT: {
             if (v.kind != V_OBJ) return false;
@@ -1752,13 +1778,13 @@ static bool match_sub(const Sub *s, Value v, Env *b) {
                 if (!x || !match(&s->fields.items[i].p, *x, b)) return false;
             }
             if (!s->has_rest) return o->count == s->fields.len;
-            if (!s->rest.bind) return true;
+            if (s->rest.slot < 0) return true;
             Obj *rest = new_obj();
             rest->tag = s->tag ? NULL : o->tag;
             rest->fields = xmalloc(sizeof(Field) * (o->count ? o->count : 1));
             for (uint32_t i = 0; i < o->count; i++)
                 if (!sub_field(s, o->fields[i].key)) rest->fields[rest->count++] = o->fields[i];
-            return bind(s->rest.bind, false, obj_value(rest), b);
+            return bind(s->rest.slot, obj_value(rest), b);
         }
     }
     return false;
@@ -1768,7 +1794,7 @@ static bool match(const Pattern *p, Value v, Env *b) {
     if (p->verb && v.kind != V_FN) return false;
     if (p->type && !match_type(p->type, v, 0)) return false;
     if (p->sub && !match_sub(p->sub, v, b)) return false;
-    return bind(p->bind, p->verb, v, b);
+    return bind(p->slot, v, b);
 }
 
 static bool match_clause(const Clause *c, size_t base, Env *b) {
@@ -1832,13 +1858,16 @@ static const ClauseRefs *candidates(Clauses *clauses, size_t available) {
     return &index->generic;
 }
 
+// The result is written in its place on the stack: copying it there after the native wrote it elsewhere would
+// read it back right after it was written, and stall
 static void call_native(const Fn *fn, Pos at) {
     const Native *native = &fn->native;
-    Value result;
-    int got = native->impl(stack.items + (stack.len - native->arity), &result, native->data);
+    if (stack.len == stack.cap) grow_stack();          // a native with no inputs writes past the top
+    Value *args = stack.items + (stack.len - native->arity);
+    int got = native->impl(args, args, native->data);
     if (got == NATIVE_NO_MATCH) error(at, "no clause of %s matches %s", fn->name, describe_top(native->arity));
     stack.len -= native->arity;
-    if (got == NATIVE_VALUE) push(result);
+    if (got == NATIVE_VALUE) stack.len++;
 }
 
 static void pop_frame(void) {
@@ -1850,7 +1879,7 @@ static void pop_frame(void) {
 static void try_clause(const Clause *c, size_t available, const Clause **best, Env **best_env) {
     if (c->arity > available) return;
     if (!pending) pending = new_env();
-    env_clear(pending);
+    env_reset(pending, (uint32_t)c->slots);
     if (!match_clause(c, stack.len - c->arity, pending)) return;
     if (!*best) {
         *best = c;
@@ -1924,7 +1953,7 @@ static void invoke(Fn *fn, Pos at) {
     stack.len -= best->arity;
     Env *env = best_env;
     env->parent = fn->env;
-    if (fn->literal) env_push(env, (Binding){REC, fn_value(fn), true});
+    if (best->rec_slot >= 0) *env_slot(env, (uint32_t)best->rec_slot) = fn_value(fn);   // a literal's clause
     // A tail call: the caller has nothing left to do, so its frame goes
     if (frames.len && VEC_LAST(frames).ip >= VEC_LAST(frames).len) pop_frame();
     Frame frame = {best->code.items, best->code.len, 0, env};
@@ -1978,35 +2007,39 @@ static void execute(void) {
         Ins *i = &f->code[f->ip++];
         current = i->at;
         switch (i->op) {
-            case OP_PUSH:
+            case OP_PUSH: {
                 push(i->value);
                 break;
-            case OP_WORD: {
-                const Binding *local = f->env ? env_lookup(f->env, i->sym) : NULL;
-                if (local) {
-                    if (local->verb) invoke(local->value.f, i->at);
-                    else push(local->value);
-                } else {
-                    if (!i->sym->global) error(i->at, "unknown word %s", i->sym->text);
-                    invoke(i->sym->global, i->at);
-                }
+            }
+            case OP_LOCAL: {                    // a name bound by a pattern: pushed, or called if it's a verb
+                Env *e = f->env;
+                for (uint32_t d = i->depth; d; d--) e = e->parent;
+                Value v = *env_slot(e, i->slot);
+                if (i->verb) invoke(v.f, i->at);
+                else push(v);
                 break;
             }
-            case OP_QNAME: {
+            case OP_WORD: {                     // a global verb
+                if (!i->sym->global) error(i->at, "unknown word %s", i->sym->text);
+                invoke(i->sym->global, i->at);
+                break;
+            }
+            case OP_QLOCAL: {                   // 'f for a verb bound by a pattern
+                if (!i->verb) error(i->at, "'%s: %s is a value, not a verb", i->sym->text, i->sym->text);
+                Env *e = f->env;
+                for (uint32_t d = i->depth; d; d--) e = e->parent;
+                push(*env_slot(e, i->slot));
+                break;
+            }
+            case OP_QNAME: {                    // '. , '.x or a global verb
                 const char *text = i->sym->text;
                 if (strcmp(text, ".") == 0) {
                     push(fn_value(apply_fn));
                 } else if (text[0] == '.') {
                     push(fn_value(accessor(intern(text + 1))));
                 } else {
-                    const Binding *local = f->env ? env_lookup(f->env, i->sym) : NULL;
-                    if (local && !local->verb) error(i->at, "'%s: %s is a value, not a verb", text, text);
-                    if (local) {
-                        push(local->value);
-                    } else {
-                        if (!i->sym->global) error(i->at, "unknown word %s", text);
-                        push(fn_value(i->sym->global));
-                    }
+                    if (!i->sym->global) error(i->at, "unknown word %s", text);
+                    push(fn_value(i->sym->global));
                 }
                 break;
             }
@@ -2032,10 +2065,11 @@ static void execute(void) {
                 }
                 break;
             }
-            case OP_MARK:
+            case OP_MARK: {
                 VEC_PUSH(marks, floor_);
                 floor_ = stack.len;
                 break;
+            }
             case OP_LIST: {
                 size_t n = stack.len - floor_;
                 Value *items = xmalloc(sizeof(Value) * (n ? n : 1));
@@ -2107,14 +2141,8 @@ static void execute(void) {
             case OP_CLOSURE: {
                 Fn *fn = new_fn(false);
                 fn->clauses = i->clauses;
-                // A literal that uses none of the names bound around it needs no Env, and leaves it uncaptured.
-                // The Envs around an instruction always bind the same names, so the answer is worked out once.
-                if (i->captures < 0) {
-                    i->captures = 0;
-                    for (size_t k = 0; k < i->clauses->free.len; k++)
-                        if (f->env && env_lookup(f->env, i->clauses->free.items[k])) i->captures = 1;
-                }
-                if (i->captures) {
+                // A literal that uses none of the names bound around it needs no Env, and leaves it uncaptured
+                if (i->clauses->captures) {
                     fn->env = f->env;
                     if (f->env && !f->env->h.listed) heap_link(&f->env->h);   // captured: the heap owns it now
                 }
