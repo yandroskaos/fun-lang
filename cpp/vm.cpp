@@ -1341,6 +1341,22 @@ const std::unordered_map<std::string, Impl> &natives() {
         {"core.eq", [](const Value *a, VM &) -> std::optional<Value> { return {Value(equal(a[0], a[1]))}; }},
         {"core.ne", [](const Value *a, VM &) -> std::optional<Value> { return {Value(!equal(a[0], a[1]))}; }},
         {"core.toString", [](const Value *a, VM &) -> std::optional<Value> { return {Value::str(format(a[0]))}; }},
+        {"core.nth", [](const Value *a, VM &) -> std::optional<Value> {
+             const ListRef *l = a[0].listp();
+             const double *i = a[1].num();
+             if (!l || !i) throw NoMatch{};
+             if (*i >= 0 && *i < static_cast<double>(l->size()) && *i == std::floor(*i))
+                 return (*l)[static_cast<std::size_t>(*i)];
+             return Value(tag("#outside"));
+         }},
+        {"core.setAt", [](const Value *a, VM &) -> std::optional<Value> {
+             const ListRef *l = a[0].listp();
+             const double *i = a[1].num();
+             if (!l || !i || *i < 0 || *i >= static_cast<double>(l->size()) || *i != std::floor(*i)) throw NoMatch{};
+             List copy(l->begin(), l->end());
+             copy[static_cast<std::size_t>(*i)] = a[2];
+             return Value::list(std::move(copy));
+         }},
         {"core.toNumber", [](const Value *a, VM &) -> std::optional<Value> {
              const std::string *s = a[0].string();
              if (!s) throw NoMatch{};

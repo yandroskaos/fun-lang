@@ -18,6 +18,18 @@
 'toNumber : {string => number | #none} = (#native lib="core" name="toNumber") ;
 'toString : {_ => string}              = (#native lib="core" name="toString") ;
 
+// The i-th item of a list, from 0; #outside past either end. In Fun it would be:
+//   []        _ nth => #outside ;
+//   [x _...]  0 nth => x ;
+//   [_ xs...] i nth => xs i 1 - nth ;
+// but lists are arrays at runtime, so the native clause takes one step instead of i.
+'nth : {[a...] number => a | #outside} = (#native lib="core" name="nth") ;
+
+// A copy of the list with its i-th item replaced; an index outside the list matches no clause. In Fun:
+//   [_ xs...] 0 v setAt => [v xs...] ;
+//   [x xs...] i v setAt => [x  xs i 1 - v setAt...] ;
+'setAt : {[a...] number a => [a...]} = (#native lib="core" name="setAt") ;
+
 // Written in Fun
 true  then _    if => then . ;
 false _    else if => else . ;

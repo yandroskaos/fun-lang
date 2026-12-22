@@ -32,4 +32,8 @@ main =>
     5 {0 => 1 ; n => n 1 - rec n *} . show
     3 4 < {"less"} {"not less"} if show
     [1 [2 3]] [1 [2 3]] == show
-    "ab" "cd" + show ;
+    "ab" "cd" + show
+    [10 20 30] 1 nth show
+    [10 20 30] 3 nth show
+    [10 20 30] -1 nth show
+    [10 20 30] 1 99 setAt show ;

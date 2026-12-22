@@ -46,6 +46,7 @@ class Fn {
 
 const EOF = tag("#eof")
 const NONE = tag("#none")
+const OUTSIDE = tag("#outside")
 
 class FunError extends Error {}
 class NoMatch extends Error {}
@@ -131,6 +132,16 @@ const NATIVES = {
     "core.eq": ([a, b]) => [equal(a, b)],
     "core.ne": ([a, b]) => [!equal(a, b)],
     "core.toString": ([v]) => [format(v)],
+    "core.nth": ([l, i]) => {
+        if (!Array.isArray(l) || typeof i !== "number") throw new NoMatch()
+        return [Number.isInteger(i) && i >= 0 && i < l.length ? l[i] : OUTSIDE]
+    },
+    "core.setAt": ([l, i, v]) => {
+        if (!Array.isArray(l) || !Number.isInteger(i) || i < 0 || i >= l.length) throw new NoMatch()
+        const copy = l.slice()
+        copy[i] = v
+        return [copy]
+    },
     "core.toNumber": ([s]) => {
         if (typeof s !== "string") throw new NoMatch()
         return [/^\s*-?\d+(\.\d+)?\s*$/.test(s) ? Number(s) : NONE]

@@ -23,12 +23,14 @@ board:type  = [cell...] ;          // nine cells, row by row
 // ---------------------------------------------------------------
 // Lists: reading and writing the i-th item (0-based)
 // ---------------------------------------------------------------
-[]        _ nth => #outside ;                  // past the end
-[x _...]  0 nth => x ;
-[_ xs...] i nth => xs i 1 - nth ;              // 0 is more specific than i, so this runs for i > 0
-
-[_ xs...] 0 v setAt => [v xs...] ;
-[x xs...] i v setAt => [x  xs i 1 - v setAt...] ;
+// nth and setAt come from the prelude, as native clauses: lists are arrays at runtime, so they take one step.
+// In Fun they would be (a program's own clauses would take priority over the native ones, so they stay comments):
+//   []        _ nth => #outside ;                  // past the end
+//   [x _...]  0 nth => x ;
+//   [_ xs...] i nth => xs i 1 - nth ;              // 0 is more specific than i, so this runs for i > 0
+//
+//   [_ xs...] 0 v setAt => [v xs...] ;
+//   [x xs...] i v setAt => [x  xs i 1 - v setAt...] ;
 
 // ---------------------------------------------------------------
 // Players and cells
