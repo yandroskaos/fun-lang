@@ -448,6 +448,39 @@ function cmpClause(a, b) {
 }
 
 // ---------------------------------------------------------------------------
+// Indexing clauses by their literals
+// ---------------------------------------------------------------------------
+// For a function whose clauses all take the same number of inputs, the index picks the input where most clauses
+// have a literal, and groups the clauses by it. Each group keeps, in their original order, the clauses with that
+// literal and those with no literal there. Literals are numbers, strings, booleans and tags: equal ones are ===,
+// so they work as Map keys (tags are interned).
+
+const isIndexKey = v => typeof v === "number" || typeof v === "string" || typeof v === "boolean" || v instanceof Tag
+
+function buildIndex(clauses) {
+    if (clauses.length < 2) return null
+    const arity = clauses[0].arity
+    if (arity === 0 || clauses.some(c => c.arity !== arity)) return null
+    let position = -1, most = 0
+    for (let p = 0; p < arity; p++) {
+        const count = clauses.filter(c => isLit(c.patterns[p])).length
+        if (count > most) {
+            most = count
+            position = p
+        }
+    }
+    if (most === 0) return null
+    const generic = clauses.filter(c => !isLit(c.patterns[position]))
+    const buckets = new Map()
+    for (const c of clauses) {
+        if (!isLit(c.patterns[position])) continue
+        const key = c.patterns[position].sub.value
+        if (!buckets.has(key)) buckets.set(key, clauses.filter(d => !isLit(d.patterns[position]) || d.patterns[position].sub.value === key))
+    }
+    return { arity, position, buckets, generic }
+}
+
+// ---------------------------------------------------------------------------
 // The VM
 // ---------------------------------------------------------------------------
 
@@ -486,7 +519,9 @@ class VM {
         const nameItem = items[items.length - 1]
         if (!nameItem.text || nameItem.text === "_" || nameItem.b)
             fail(nameItem, "a definition ends with the name it defines")
-        this.verb(nameItem.text).clauses.push(compileClause(items.slice(0, -1), def.b.kids, def))
+        const fn = this.verb(nameItem.text)
+        fn.clauses.push(compileClause(items.slice(0, -1), def.b.kids, def))
+        fn.clauses.index = undefined
     }
 
     loadDecl(def) {
@@ -499,9 +534,11 @@ class VM {
             switch (item.b.kind) {
                 case "Func":
                     for (const c of item.b.kids) fn.clauses.push(compileClause(c.a.kids, c.b.kids, c))
+                    fn.clauses.index = undefined
                     return
                 case "Block":
                     fn.clauses.push(compileClause([], item.b.kids, item.b))
+                    fn.clauses.index = undefined
                     return
                 case "Object":
                     fn.native = this.nativeClause(item)
@@ -565,13 +602,9 @@ class VM {
         }
         const st = this.stack
         const available = st.length - this.floor
-        let best = null, bestBindings = null, others = null, belowMark = false, maxArity = 0
-        for (const c of fn.clauses) {
-            maxArity = Math.max(maxArity, c.arity)
-            if (c.arity > available) {
-                if (c.arity <= st.length) belowMark = true
-                continue
-            }
+        let best = null, bestBindings = null, others = null
+        for (const c of this.candidates(fn.clauses, available)) {
+            if (c.arity > available) continue
             const b = this.matchClause(c, st.length - c.arity)
             if (!b) continue
             if (!best) {
@@ -579,6 +612,14 @@ class VM {
                 bestBindings = b
             } else {
                 (others || (others = [{ c: best, b: bestBindings }])).push({ c, b })
+            }
+        }
+        // Only needed for errors: the most inputs a clause takes, and whether one would reach below the mark
+        let maxArity = 0, belowMark = false
+        if (others || !best) {
+            for (const c of fn.clauses) {
+                maxArity = Math.max(maxArity, c.arity)
+                if (c.arity > available && c.arity <= st.length) belowMark = true
             }
         }
         if (others) {
@@ -605,6 +646,16 @@ class VM {
         const caller = this.frames[this.frames.length - 1]
         if (caller && caller.ip >= caller.code.length) this.frames.pop()
         this.frames.push({ code: best.code, ip: 0, env })
+    }
+
+    // The clauses worth trying: with an index, those whose literal at the indexed input is the value there,
+    // and those with no literal there. The others can't match, so the result is the same as trying them all.
+    candidates(clauses, available) {
+        if (clauses.index === undefined) clauses.index = buildIndex(clauses)
+        const index = clauses.index
+        if (!index || index.arity > available) return clauses
+        const v = this.stack[this.stack.length - index.arity + index.position]
+        return (isIndexKey(v) && index.buckets.get(v)) || index.generic
     }
 
     callNative(fn, at) {

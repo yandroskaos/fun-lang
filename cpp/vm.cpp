@@ -137,6 +137,7 @@ struct Obj {
 
 class VM;
 struct Clause;
+struct Clauses;
 struct Env;
 
 struct Native {
@@ -147,7 +148,7 @@ struct Native {
 // A function: a set of clauses, with the environment a literal closes over (null for top-level verbs)
 struct Fn {
     std::string name;
-    std::shared_ptr<std::vector<Clause>> clauses;
+    std::shared_ptr<Clauses> clauses;
     std::shared_ptr<Env> env;
     bool literal = false;                // a function literal binds rec
     std::optional<Native> native;        // the native clause, tried when no clause in Fun matches
@@ -407,7 +408,7 @@ struct Ins {
     Value value;                                     // Push
     std::string name;                                // Word, QName, Access, Field
     const std::string *sym = nullptr;                // Word, QName: the interned name
-    std::shared_ptr<std::vector<Clause>> clauses;    // Closure
+    std::shared_ptr<Clauses> clauses;    // Closure
     mutable FnPtr global;                            // Word: the global verb, once looked up
 };
 
@@ -419,6 +420,25 @@ struct Clause {
     int eq_count = 0;            // repeated names: each repetition is an equality, more specific
     std::vector<Ins> code;
     Pos at;
+};
+
+// Clauses indexed by their literals. For a function whose clauses all take the same number of inputs, the index
+// picks the input where most clauses have a literal, and groups the clauses by it. Each group keeps, in their
+// original order, the clauses with that literal and those with no literal there; a value with no group tries those.
+struct ClauseIndex {
+    std::size_t arity = 0, position = 0;
+    std::vector<std::pair<Value, std::vector<const Clause *>>> buckets;
+    std::vector<const Clause *> generic;
+};
+
+struct Clauses : std::vector<Clause> {
+    mutable bool indexed = false;                 // the index was worked out (it may not be worth having)
+    mutable std::optional<ClauseIndex> index;
+
+    void invalidate() {
+        indexed = false;
+        index.reset();
+    }
 };
 
 [[noreturn]] void fail(const Node *n, const std::string &message) {
@@ -565,8 +585,8 @@ Ins named(Op op, const Node *n, std::string name) {
     return i;
 }
 
-std::shared_ptr<std::vector<Clause>> compile_function(const Node *n) {
-    auto clauses = std::make_shared<std::vector<Clause>>();
+std::shared_ptr<Clauses> compile_function(const Node *n) {
+    auto clauses = std::make_shared<Clauses>();
     if (n->kind == NodeKind::Block) {
         clauses->push_back(compile_clause({}, n->kids, n));
     } else {
@@ -792,7 +812,7 @@ struct Frame {
     const std::vector<Ins> *code;
     std::size_t ip;
     std::shared_ptr<Env> env;
-    std::shared_ptr<std::vector<Clause>> keep;   // keeps code alive
+    std::shared_ptr<Clauses> keep;   // keeps code alive
 };
 
 struct Builder {
@@ -806,7 +826,7 @@ public:
     VM() {
         apply_fn_ = std::make_shared<Fn>();
         apply_fn_->name = ".";
-        apply_fn_->clauses = std::make_shared<std::vector<Clause>>();
+        apply_fn_->clauses = std::make_shared<Clauses>();
         apply_fn_->apply = true;
     }
 
@@ -863,7 +883,7 @@ private:
         if (!fn) {
             fn = std::make_shared<Fn>();
             fn->name = name;
-            fn->clauses = std::make_shared<std::vector<Clause>>();
+            fn->clauses = std::make_shared<Clauses>();
         }
         return fn;
     }
@@ -871,6 +891,7 @@ private:
     static void add_clause(Fn &fn, Clause c) {
         c.index = fn.clauses->size();
         fn.clauses->push_back(std::move(c));
+        fn.clauses->invalidate();
     }
 
     // inputs... name => body ;
@@ -967,24 +988,32 @@ private:
         const Clause *best = nullptr;
         std::shared_ptr<Env> best_env;
         std::vector<std::pair<const Clause *, std::shared_ptr<Env>>> others;
-        bool below_mark = false;
-        std::size_t max_arity = 0;
-        for (const Clause &c : *fn.clauses) {
-            max_arity = std::max(max_arity, c.arity);
-            if (c.arity > available) {
-                if (c.arity <= stack_.size()) below_mark = true;
-                continue;
-            }
+        auto try_clause = [&](const Clause &c) {
+            if (c.arity > available) return;
             // Bindings go straight into an Env, which becomes the frame's if this clause runs
             if (!pending_) pending_ = std::allocate_shared<Env>(Pool<Env>{});
             pending_->vars.clear();
-            if (!match_clause(c, stack_.size() - c.arity, pending_->vars)) continue;
+            if (!match_clause(c, stack_.size() - c.arity, pending_->vars)) return;
             if (!best) {
                 best = &c;
                 best_env = std::move(pending_);
             } else {
                 if (others.empty()) others.emplace_back(best, std::move(best_env));
                 others.emplace_back(&c, std::move(pending_));
+            }
+        };
+        if (const auto *some = candidates(*fn.clauses, available)) {
+            for (const Clause *c : *some) try_clause(*c);
+        } else {
+            for (const Clause &c : *fn.clauses) try_clause(c);
+        }
+        // Only needed for errors: the most inputs a clause takes, and whether one would reach below the mark
+        bool below_mark = false;
+        std::size_t max_arity = 0;
+        if (!best || !others.empty()) {
+            for (const Clause &c : *fn.clauses) {
+                max_arity = std::max(max_arity, c.arity);
+                if (c.arity > available && c.arity <= stack_.size()) below_mark = true;
             }
         }
         if (!others.empty()) {
@@ -1020,6 +1049,57 @@ private:
         // A tail call: the caller has nothing left to do, so its frame goes
         if (!frames_.empty() && frames_.back().ip >= frames_.back().code->size()) frames_.pop_back();
         frames_.push_back(Frame{&best->code, 0, std::move(env), fn.clauses});
+    }
+
+    // The clauses worth trying, or null for all of them. With an index: those whose literal at the indexed input
+    // is the value there, and those with no literal there. The others can't match, so the result is the same.
+    const std::vector<const Clause *> *candidates(const Clauses &clauses, std::size_t available) {
+        if (!clauses.indexed) {
+            clauses.index = build_index(clauses);
+            clauses.indexed = true;
+        }
+        if (!clauses.index || clauses.index->arity > available) return nullptr;
+        const ClauseIndex &index = *clauses.index;
+        const Value &v = stack_[stack_.size() - index.arity + index.position];
+        if (v.num() || v.boolean() || v.tagp() || v.string()) {
+            for (const auto &[lit, group] : index.buckets)
+                if (equal(lit, v)) return &group;
+        }
+        return &index.generic;
+    }
+
+    static std::optional<ClauseIndex> build_index(const Clauses &clauses) {
+        if (clauses.size() < 2) return std::nullopt;
+        const std::size_t arity = clauses[0].arity;
+        if (arity == 0) return std::nullopt;
+        for (const Clause &c : clauses)
+            if (c.arity != arity) return std::nullopt;
+        std::size_t position = 0, most = 0;
+        for (std::size_t p = 0; p < arity; p++) {
+            std::size_t count = 0;
+            for (const Clause &c : clauses) count += is_lit(c.patterns[p]);
+            if (count > most) {
+                most = count;
+                position = p;
+            }
+        }
+        if (most == 0) return std::nullopt;
+        ClauseIndex index;
+        index.arity = arity;
+        index.position = position;
+        for (const Clause &c : clauses)
+            if (!is_lit(c.patterns[position])) index.generic.push_back(&c);
+        for (const Clause &c : clauses) {
+            if (!is_lit(c.patterns[position])) continue;
+            const Value &key = c.patterns[position].sub->lit;
+            bool seen = std::any_of(index.buckets.begin(), index.buckets.end(), [&](const auto &b) { return equal(b.first, key); });
+            if (seen) continue;
+            std::vector<const Clause *> group;
+            for (const Clause &d : clauses)
+                if (!is_lit(d.patterns[position]) || equal(d.patterns[position].sub->lit, key)) group.push_back(&d);
+            index.buckets.emplace_back(key, std::move(group));
+        }
+        return index;
     }
 
     void call_native(const Fn &fn, Pos at) {
@@ -1169,7 +1249,7 @@ private:
         if (!fn) {
             fn = std::make_shared<Fn>();
             fn->name = "." + key;
-            fn->clauses = std::make_shared<std::vector<Clause>>();
+            fn->clauses = std::make_shared<Clauses>();
             fn->native = Native{1, [key](const Value *a, VM &vm) -> std::optional<Value> {
                                     return {vm.field(a[0], key, vm.current())};
                                 }};
