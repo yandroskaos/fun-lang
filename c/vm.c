@@ -1,12 +1,14 @@
-// A VM for the redesigned fun: a port of cpp/vm.cpp, which (like js/vm.js) it must match output for output.
+// A VM for the redesigned fun. It began as a port of cpp/vm.cpp; now it's the one that moves (the JavaScript and
+// C++ VMs are frozen, and lag behind).
 //
 // Loading: every definition joins its verb: clauses (head => body ;), literals ('f = {...} ;),
 // native clauses ('f : {...} = (#native lib= name=) ;) and aliases (name:type = T ;).
 // Signatures and result types are promises checked before running, so the VM skips them;
 // types in input patterns are matchers, and the VM checks them.
 //
-// Running: each body is compiled to a flat list of instructions. Frames hold (code, instruction_index, environment), and a call that is
-// the last instruction of its frame replaces it, so every tail call runs in constant space. Builders mark the
+// Running: each body is compiled to a flat list of instructions. Frames hold (code, instruction_index,
+// environment), and a call that is the last instruction of its frame replaces it, so every tail call runs in
+// constant space. Builders mark the
 // stack height ("the floor"): taking a value from below it is an error.
 //
 // Memory: a value is a kind and a payload, copied as plain bytes. Strings, lists, objects, functions and environments
@@ -20,9 +22,9 @@
 // moves the value), reading a name a closure holds, binding a value under two names (a=b), putting a value inside a
 // list, an object or a builder, and taking a view of a list.
 //
-// A call's Environment is the exception: only a closure can hold an Environment, so one no closure captured is freed as soon as its
-// frame ends, still warm in the cache. A captured Environment joins the heap. An Environment's parent is a closure's Environment, so it
-// joined the heap when that closure was made.
+// A call's Environment is the exception: only a closure can hold an Environment, so one no closure captured is
+// freed as soon as its frame ends, still warm in the cache. A captured Environment joins the heap. An
+// Environment's parent is a closure's Environment, so it joined the heap when that closure was made.
 //
 // Names are interned: comparing two names compares pointers. A tag is the interned name of its text ("#red"), and
 // a name carries what the program gives it: its top-level verb, its accessor (.name) and its alias.
@@ -52,6 +54,8 @@ static char const* const PRELUDE =
 // Memory, growable arrays and strings
 // ---------------------------------------------------------------------------
 
+// malloc, realloc and calloc that never return NULL: running out of memory ends the program (exit code 2).
+// A size of 0 still gets a block, so a NULL result always means failure.
 static void* allocate(size_t const size)
 {
     void* memory = malloc(size ? size : 1);
@@ -81,6 +85,8 @@ static void* allocate_zeroed(size_t const size)
     return memory;
 }
 
+// A growable array of T: VECTOR(Value) is a struct with items, length and capacity. VECTOR_PUSH doubles the
+// capacity when it's full (starting at 8); VECTOR_LAST is the last item.
 #define VECTOR(T)        \
     struct               \
     {                    \
@@ -105,6 +111,7 @@ static void* allocate_zeroed(size_t const size)
     } while (0)
 #define VECTOR_LAST(value) ((value).items[(value).length - 1])
 
+// A growing C string: text is always terminated (once something was added), so it can be printed as it is
 struct CharBuffer
 {
     char* text;
@@ -134,6 +141,7 @@ static void buffer_add_char(CharBuffer* const buffer, char const character)
     buffer_add(buffer, &character, 1);
 }
 
+// printf into the buffer: measures the text first, then formats it into a scratch block of the right size
 static void buffer_format_list(CharBuffer* const buffer, char const* const format, va_list args)
 {
     va_list copy;
@@ -164,6 +172,7 @@ static char* buffer_take(CharBuffer* const buffer)
     return text;
 }
 
+// A terminated copy of length characters of text
 static char* copy_text(char const* const text, size_t const length)
 {
     char* copy = allocate(length + 1);
@@ -183,6 +192,7 @@ struct Position
 };
 typedef struct Position Position;
 
+// Prints an error message and ends the program with exit code 1 (what the error-* tests expect)
 static void finish(CharBuffer const* const buffer)
 {
     fputs(buffer->text, stdout);
@@ -223,16 +233,17 @@ typedef struct Function Function;
 
 struct Name
 {
-    char* text;
+    char* text;          // terminated
     size_t length;
-    Function* global;             // the top-level verb with this name
-    Function* accessor;           // .name as a value, once asked for
-    Node const* alias;      // name:type = T ;
+    Function* global;    // the top-level verb with this name
+    Function* accessor;  // .name as a value, once asked for
+    Node const* alias;   // name:type = T ;
 };
 typedef struct Name Name;
 
 typedef Name Tag;           // a tag is the name of its text, "#red"
 
+// The interned names: an open-addressing hash table, kept at most half full
 static struct
 {
     Name** slots;
@@ -240,6 +251,7 @@ static struct
     size_t count;
 } names = {0};
 
+// FNV-1a: simple, and good enough for names
 static uint64_t hash_text(char const* const text, size_t const length)
 {
     uint64_t hash = 1469598103934665603ULL;
@@ -248,6 +260,7 @@ static uint64_t hash_text(char const* const text, size_t const length)
     return hash;
 }
 
+// The one Name with this text, made the first time it's asked for. Doubles the table when it's half full.
 static Name* intern_length(char const* const text, size_t const length)
 {
     if (names.count * 2 >= names.capacity)
@@ -298,6 +311,7 @@ static Name* find_name(char const* const text, size_t const length)
     return NULL;
 }
 
+// Equal C strings; NULL equals nothing, not even NULL
 static bool text_equals(char const* const first, char const* const second)
 {
     return first && second && strcmp(first, second) == 0;
@@ -319,12 +333,12 @@ typedef enum HeapType HeapType;
 
 struct HeapObject
 {
-    struct HeapObject* next;
-    uint8_t type;
-    bool marked;
-    bool permanent;      // never collected, and holds nothing collectable
-    bool listed;         // in the heap's list; an Environment no closure captured isn't
-    bool shared;         // a list or object something else may see: updates copy it. It never goes back.
+    struct HeapObject* next;  // the next object in the heap's list, which the sweep walks
+    uint8_t type;             // a HeapType
+    bool marked;              // reached in the current collection
+    bool permanent;           // never collected, and holds nothing collectable
+    bool listed;              // in the heap's list; an Environment no closure captured isn't
+    bool shared;              // a list or object something else may see: updates copy it. It never goes back.
 };
 typedef struct HeapObject HeapObject;
 
@@ -395,7 +409,7 @@ struct String
 {
     HeapObject header;
     size_t length;
-    char chars[];        // terminated, for printing
+    char chars[];  // terminated, for printing
 };
 
 // A list: its own items, or a view of another list's. Taking the rest of a list ([x xs...]) makes a view,
@@ -403,9 +417,9 @@ struct String
 struct List
 {
     HeapObject header;
-    List const* base;    // the list that owns the items: this one, or the one this is a view of
-    Value* items;        // only in a list that owns its items
-    uint32_t begin;
+    List const* base;  // the list that owns the items: this one, or the one this is a view of
+    Value* items;      // only in a list that owns its items
+    uint32_t begin;    // the items are base->items[begin] up to (not including) base->items[end]
     uint32_t end;
 };
 
@@ -435,14 +449,15 @@ typedef VECTOR(Field) Fields;
 struct Object
 {
     HeapObject header;
-    Tag const* tag;
-    Field* fields;       // in key order
+    Tag const* tag;           // (#circle r=1) has the tag #circle; NULL for an untagged object
+    Field* fields;            // in the order the keys were added
     uint32_t count;
     uint32_t capacity;
-    uint32_t* index;     // NULL while count <= OBJECT_LINEAR_LIMIT
+    uint32_t* index;          // NULL while count <= OBJECT_LINEAR_LIMIT
     uint32_t index_capacity;  // a power of two, at least twice count
 };
 
+// Fibonacci hashing of the key's address: the high bits of address times 2^64 / golden ratio
 static inline uint32_t key_hash(Name const* const key)
 {
     uint64_t hash = (uint64_t)(uintptr_t)key * 0x9E3779B97F4A7C15ULL;
@@ -466,12 +481,14 @@ static uint32_t object_position(Object const* const object, Name const* const ke
     return object->count;
 }
 
+// The value under the key, or NULL
 static Value const* object_find(Object const* const object, Name const* const key)
 {
     uint32_t i = object_position(object, key);
     return i < object->count ? &object->fields[i].value : NULL;
 }
 
+// Records a field's position in the index, at the first free slot from the key's hash
 static void index_put(uint32_t* const index, uint32_t const capacity, Name const* const key, uint32_t const position)
 {
     uint32_t j = key_hash(key) & (capacity - 1);
@@ -509,9 +526,9 @@ typedef int (*NativeFunction)(Value const* args, Value* out, void const* data);
 
 struct Native
 {
-    size_t arity;
+    size_t arity;      // how many inputs it reads from the stack
     NativeFunction implementation;
-    void const* data;
+    void const* data;  // passed to the implementation: the key, for an accessor
 };
 typedef struct Native Native;
 
@@ -521,12 +538,12 @@ typedef struct Clauses Clauses;
 struct Function
 {
     HeapObject header;
-    char const* name;    // null for a literal
+    char const* name;  // null for a literal
     Clauses* clauses;
     Environment* environment;
-    bool literal;        // a function literal binds rec
-    bool apply;          // '.
-    bool has_native;     // the native clause, tried when no clause in Fun matches
+    bool literal;      // a function literal binds rec
+    bool apply;        // '.
+    bool has_native;   // the native clause, tried when no clause in Fun matches
     Native native;
 };
 
@@ -539,10 +556,10 @@ struct Environment
 {
     HeapObject header;
     Environment* parent;
-    uint32_t count;
+    uint32_t count;       // slots in use: inline first, then extra
     uint32_t extra_capacity;
     Value inline_values[ENVIRONMENT_INLINE_SLOTS];
-    Value* extra_values;
+    Value* extra_values;  // slots past the inline ones, for clauses that bind more
 };
 
 // A free list per kind of object: objects are made and dropped all the time
@@ -558,6 +575,7 @@ static Pool object_pool = {.size = sizeof(Object)};
 static Pool function_pool = {.size = sizeof(Function)};
 static Pool environment_pool = {.size = sizeof(Environment)};
 
+// A block from the free list (its first word links to the next), or a new one when the list is empty
 static void* pool_get(Pool* const pool)
 {
     if (pool->head)
@@ -569,12 +587,16 @@ static void* pool_get(Pool* const pool)
     return allocate(pool->size);
 }
 
+// Gives a block back to the free list
 static void pool_put(Pool* const pool, void* const item)
 {
     *(void**)item = pool->head;
     pool->head = item;
 }
 
+// Every collectable object, linked through their headers. A collection runs when since (objects made since
+// the last one) reaches threshold, which then becomes how many survived (never below HEAP_MINIMUM): the heap
+// can double before the next collection, so collecting costs a constant per object made.
 static struct
 {
     HeapObject* all;
@@ -582,6 +604,7 @@ static struct
     size_t threshold;
 } heap = {.threshold = HEAP_MINIMUM};
 
+// Puts an object in the heap's list, where collections can see it
 static void heap_link(HeapObject* const object)
 {
     object->listed = true;
@@ -590,6 +613,7 @@ static void heap_link(HeapObject* const object)
     heap.since++;
 }
 
+// A fresh header. A permanent object stays out of the list: it's never collected, so the sweep needn't see it.
 static void heap_init(HeapObject* const object, HeapType const type, bool const permanent)
 {
     *object = (HeapObject){.type = type, .permanent = permanent};
@@ -597,17 +621,25 @@ static void heap_init(HeapObject* const object, HeapType const type, bool const 
         heap_link(object);
 }
 
-static String* new_string(char const* const text, size_t const length, bool const permanent)
+// A string of length characters, terminated, for the caller to fill in
+static String* new_blank_string(size_t const length, bool const permanent)
 {
     String* string = allocate(sizeof(String) + length + 1);
     heap_init(&string->header, HEAP_STRING, permanent);
     string->length = length;
-    memcpy(string->chars, text, length);
     string->chars[length] = 0;
     return string;
 }
 
-// A list that owns items, an array of n values from xmalloc
+// A string with a copy of length characters of text
+static String* new_string(char const* const text, size_t const length, bool const permanent)
+{
+    String* string = new_blank_string(length, permanent);
+    memcpy(string->chars, text, length);
+    return string;
+}
+
+// A list that owns items: an array of count values from allocate, which the list frees when it's collected
 static List* new_list(Value* const items, size_t const count)
 {
     List* list = pool_get(&list_pool);
@@ -616,6 +648,7 @@ static List* new_list(Value* const items, size_t const count)
     return list;
 }
 
+// A view of items from up to to of a list, sharing its items: making it costs the same whatever the length
 static List* list_slice(List const* const list, size_t const from, size_t const to)
 {
     List* view = pool_get(&list_pool);
@@ -625,6 +658,7 @@ static List* list_slice(List const* const list, size_t const from, size_t const 
     return view;
 }
 
+// An empty object, without a tag
 static Object* new_object(void)
 {
     Object* object = pool_get(&object_pool);
@@ -642,6 +676,7 @@ static void object_append(Object* const object, Name const* const key, Value con
         object->fields = reallocate(object->fields, sizeof(Field) * object->capacity);
     }
     object->fields[object->count++] = (Field){.key = key, .value = value};
+    // The index stays at most half full: add to it while there's room, build a bigger one when there isn't
     if (object->index && object->count * 2 <= object->index_capacity)
         index_put(object->index, object->index_capacity, key, object->count - 1);
     else if (object->count > OBJECT_LINEAR_LIMIT)
@@ -676,7 +711,8 @@ static Object* object_copy(Object const* const object)
     return copy;
 }
 
-// A second reference to v is made: from now on, an update copies it
+// A second reference to the value is made: from now on, an update copies it. Only lists and objects are ever
+// updated, so they're the only ones that carry the mark.
 static void share(Value const value)
 {
     if (value.kind == VALUE_LIST)
@@ -685,6 +721,7 @@ static void share(Value const value)
         value.object->header.shared = true;
 }
 
+// A function with no clauses yet: top-level verbs are permanent, literals made while running are collectable
 static Function* new_function(bool const permanent)
 {
     Function* function = pool_get(&function_pool);
@@ -705,6 +742,8 @@ static Environment* new_environment(void)
     return environment;
 }
 
+// Gives an object's memory back: the parts it owns to free, the object itself to its pool (a string isn't pooled:
+// its size varies). A view of a list doesn't own its items.
 static void free_object(HeapObject* const object)
 {
     switch ((HeapType)object->type)
@@ -742,12 +781,14 @@ static void release_environment(Environment* const environment)
         free_object(&environment->header);
 }
 
+// Slot k of an Environment: the first ENVIRONMENT_INLINE_SLOTS inline, the rest in extra_values
 static Value* environment_slot(Environment* const environment, uint32_t const slot)
 {
     return slot < ENVIRONMENT_INLINE_SLOTS ? &environment->inline_values[slot] : &environment->extra_values[slot - ENVIRONMENT_INLINE_SLOTS];
 }
 
-// Ready for a clause with n slots, none bound yet
+// Ready for a clause with this many slots, none bound yet. The extra room only grows, so trying clause after
+// clause in the same Environment allocates at most once.
 static void environment_reset(Environment* const environment, uint32_t const slots)
 {
     if (slots > ENVIRONMENT_INLINE_SLOTS && slots - ENVIRONMENT_INLINE_SLOTS > environment->extra_capacity)
@@ -760,8 +801,10 @@ static void environment_reset(Environment* const environment, uint32_t const slo
         environment_slot(environment, k)->kind = VALUE_UNBOUND;
 }
 
+// The objects a collection still has to look inside
 typedef VECTOR(HeapObject*) Work;
 
+// Adds what a value points to, if it points to anything: numbers, booleans and tags live in the value itself
 static void work_value(Work* const work, Value const value)
 {
     switch (value.kind)
@@ -774,7 +817,7 @@ static void work_value(Work* const work, Value const value)
     }
 }
 
-// Pushes the objects o holds
+// Adds the objects this one holds. A view holds its base list, which holds the items.
 static void trace(HeapObject const* const heap_object, Work* const work)
 {
     switch ((HeapType)heap_object->type)
@@ -858,6 +901,8 @@ static void heap_collect(Work* const work)
 // Equality and printing
 // ---------------------------------------------------------------------------
 
+// Structural equality, the meaning of ==: lists item by item, objects as sets of keys (the same tag, the same keys
+// with equal values, whatever their order), functions only when they're the same function.
 static bool equal(Value const first, Value const second)
 {
     if (first.kind != second.kind)
@@ -872,6 +917,7 @@ static bool equal(Value const first, Value const second)
         {
             List const* first_list = first.list;
             List const* second_list = second.list;
+            // The same items, seen the same way: equal without looking at them
             if (first_list == second_list || (first_list->base == second_list->base && first_list->begin == second_list->begin && first_list->end == second_list->end))
                 return true;
             size_t length = list_length(first_list);
@@ -884,14 +930,14 @@ static bool equal(Value const first, Value const second)
         }
         case VALUE_OBJECT:
         {
-            Object const* first_list = first.object;
-            Object const* second_list = second.object;
-            if (first_list->tag != second_list->tag || first_list->count != second_list->count)
+            Object const* first_object = first.object;
+            Object const* second_object = second.object;
+            if (first_object->tag != second_object->tag || first_object->count != second_object->count)
                 return false;
-            for (uint32_t i = 0; i < first_list->count; i++)
+            for (uint32_t i = 0; i < first_object->count; i++)
             {
-                Value const* other = object_find(second_list, first_list->fields[i].key);
-                if (!other || !equal(first_list->fields[i].value, *other))
+                Value const* other = object_find(second_object, first_object->fields[i].key);
+                if (!other || !equal(first_object->fields[i].value, *other))
                     return false;
             }
             return true;
@@ -927,6 +973,9 @@ static void format_number(CharBuffer* const buffer, double const number)
         if (strtod(scratch, NULL) == number)
             break;
     }
+    // scratch is d.ddde+x: take the sign, the digits without the point, and the exponent, then lay them out
+    // as JavaScript does: plain up to 21 digits before the point, 0.00000ddd with up to 5 zeros after it, else
+    // d.ddde+x
     char const* cursor = scratch;
     if (*cursor == '-')
     {
@@ -973,6 +1022,8 @@ static void format_number(CharBuffer* const buffer, double const number)
     }
 }
 
+// A value as show prints it. top: the value itself is being shown, so a string prints as its text; inside a
+// list or an object, strings print quoted, as they're written in code.
 static void format_value(CharBuffer* const buffer, Value const value, bool const top)
 {
     switch ((ValueKind)value.kind)
@@ -1057,8 +1108,9 @@ static char* show(Value const value, bool const top)
 
 typedef struct Subpattern Subpattern;
 
-// slot: where the value goes in the clause's Environment (-1 for _); verb: bound with ' (only matches functions);
-// type: a type node to match; sub: a literal, a structure or another name
+// One input of a clause, as in name:type=value. slot: where the value goes in the clause's Environment (-1 for _
+// and for no name); verb: bound with ' (only matches functions); type: a type node to match; subpattern: a
+// literal, a structure or another name (NULL for none)
 struct Pattern
 {
     int slot;
@@ -1070,6 +1122,7 @@ typedef struct Pattern Pattern;
 
 typedef VECTOR(Pattern) Patterns;
 
+// A key in an object pattern, and the pattern its value must match
 struct SubpatternField
 {
     Name const* key;
@@ -1079,10 +1132,10 @@ typedef struct SubpatternField SubpatternField;
 
 enum SubpatternKind
 {
-    SUBPATTERN_LITERAL,
-    SUBPATTERN_ALIAS,
-    SUBPATTERN_LIST,
-    SUBPATTERN_OBJECT
+    SUBPATTERN_LITERAL,  // =0, ="x", =#red: the value must equal the literal
+    SUBPATTERN_ALIAS,    // =name: the value is bound under a second name too
+    SUBPATTERN_LIST,     // =[a b rest...]
+    SUBPATTERN_OBJECT    // =(#tag x y=p rest...)
 };
 typedef enum SubpatternKind SubpatternKind;
 
@@ -1090,65 +1143,68 @@ struct Subpattern
 {
     SubpatternKind kind;
     Value literal;
-    int alias_slot;                  // =name
-    Patterns before;          // lists
-    Patterns after;
-    Pattern rest;                    // lists and objects
+    int alias_slot;   // =name
+    Patterns before;  // lists: the items before the rest...
+    Patterns after;   // and those after it, matched from the end
+    Pattern rest;     // lists and objects
     bool has_rest;
-    Tag const* tag;                  // objects
+    Tag const* tag;   // objects
     VECTOR(SubpatternField) fields;
 };
 
+// What an instruction does. Builders compile to a start, their contents, and an end: [a b] is MARK a b LIST, and
+// (#t x= 1) is OBJECT_BEGIN #t OBJECT_TAG 1 FIELD x OBJECT_END.
 enum Operation
 {
-    OPERATION_PUSH,
-    OPERATION_LOCAL,
-    OPERATION_WORD,
-    OPERATION_QUOTED_LOCAL,
-    OPERATION_QUOTED_NAME,
-    OPERATION_APPLY,
-    OPERATION_ACCESS,
-    OPERATION_SPREAD,
-    OPERATION_MARK,
-    OPERATION_LIST,
-    OPERATION_OBJECT_BEGIN,
-    OPERATION_OBJECT_SPREAD,
-    OPERATION_OBJECT_TAG,
-    OPERATION_FIELD,
-    OPERATION_OBJECT_END,
-    OPERATION_CLOSURE,
-    OPERATION_BIND
+    OPERATION_PUSH,           // pushes a literal
+    OPERATION_LOCAL,          // a name a pattern bound: pushes its value, or calls it if it's a verb
+    OPERATION_WORD,           // calls a top-level verb
+    OPERATION_QUOTED_LOCAL,   // 'f for a verb a pattern bound: pushes it as a value
+    OPERATION_QUOTED_NAME,    // 'f for a top-level verb, '.x for an accessor, '. for apply: pushes it
+    OPERATION_APPLY,          // . : calls the function on top
+    OPERATION_ACCESS,         // .x : replaces the object on top with its field x
+    OPERATION_SPREAD,         // ... in a list builder: pushes the items of the list on top
+    OPERATION_MARK,           // [ : a list builder starts; what's below the mark can't be taken
+    OPERATION_LIST,           // ] : everything above the mark becomes a list
+    OPERATION_OBJECT_BEGIN,   // ( : an object builder starts
+    OPERATION_OBJECT_SPREAD,  // name... : adds an object's fields to the one being built
+    OPERATION_OBJECT_TAG,     // at the first key= (or the end): what's above the mark is the tag
+    OPERATION_FIELD,          // after key= code: the one value the code left becomes the field
+    OPERATION_OBJECT_END,     // ) : the object is made
+    OPERATION_CLOSURE,        // {...} : pushes a function literal, with the Environment it closes over
+    OPERATION_BIND            // -> p : the top values bound by patterns into this clause's Environment
 };
 typedef enum Operation Operation;
 
 struct Instruction
 {
     Operation operation;
-    Position at;
-    Value value;                 // Push
-    Name const* name;             // Local, Word, QLocal, QName, Access, Field: the name
-    Clauses* clauses;            // Closure
-    Patterns* bind;              // Bind: the patterns after ->, matched against the top values
-    uint32_t depth;        // Local, QLocal: how many Environments up the name is bound, and its slot there
+    Position at;       // where it came from in the source, for errors
+    Value value;       // PUSH: the literal
+    Name const* name;  // LOCAL, WORD, QUOTED_LOCAL, QUOTED_NAME, ACCESS, FIELD: the name
+    Clauses* clauses;  // CLOSURE: the literal's clauses
+    Patterns* bind;    // BIND: the patterns after ->, matched against the top values
+    uint32_t depth;    // LOCAL, QUOTED_LOCAL: how many Environments up the name is bound, and its slot there
     uint32_t slot;
-    bool verb;                   // Local, QLocal: bound with '
-    bool move;                   // Local: the last read of the name, which hands the value over instead of sharing it
+    bool verb;         // LOCAL, QUOTED_LOCAL: bound with '
+    bool move;         // LOCAL: the last read of the name, which hands the value over instead of sharing it
 };
 typedef struct Instruction Instruction;
 
 typedef VECTOR(Instruction) Code;
 typedef VECTOR(Name const*) NameList;
 
+// One clause of a function: its input patterns and its compiled body
 struct Clause
 {
-    size_t index;                // its place among its function's clauses
-    signed char* order;          // cached comparisons with the other clauses, by index
+    size_t index;        // its place among its function's clauses
+    signed char* order;  // cached comparisons with the other clauses, by index
     size_t order_length;
-    size_t arity;
+    size_t arity;        // how many inputs it takes from the stack
     Patterns patterns;
-    int equality_count;                // repeated names: each repetition is an equality, more specific
-    uint32_t slots;              // the size of its Environment: a slot per name it binds
-    int rec_slot;                // a literal's clause: where rec goes (-1 if it has none)
+    int equality_count;  // repeated names: each repetition is an equality, more specific
+    uint32_t slots;      // the size of its Environment: a slot per name it binds
+    int rec_slot;        // a literal's clause: where rec goes (-1 if it has none)
     Code code;
     Position at;
 };
@@ -1168,26 +1224,29 @@ typedef struct Bucket Bucket;
 
 struct ClauseIndex
 {
-    size_t arity;
-    size_t position;
-    VECTOR(Bucket) buckets;
-    ClauseReferences generic;
+    size_t arity;              // what every clause takes
+    size_t position;           // the input it looks at, counted from the deepest
+    VECTOR(Bucket) buckets;    // a group per literal
+    ClauseReferences generic;  // the clauses with no literal there, for any other value
 };
 typedef struct ClauseIndex ClauseIndex;
 
+// The clauses of a function, in the order they were written
 struct Clauses
 {
     Clause* items;
     size_t length;
     size_t capacity;
-    bool captures;               // a literal's: it uses a name bound around it, so keeps the Environment it's made in
-    bool indexed;                // the index was worked out (it may not be worth having)
+    bool captures;  // a literal's: it uses a name bound around it, so keeps the Environment it's made in
+    bool indexed;   // the index was worked out (it may not be worth having)
     ClauseIndex* index;
 };
 
+// rec: in a function literal, the literal itself, so an anonymous function can call itself
 static Name* REC_NAME = NULL;
 
-// Literals in the code are permanent; one made while running (a literal type being matched) is collectable
+// The value of a literal node, if it's one (a number, a string, a boolean or a tag). Literals in the code are
+// permanent; one made while running (a literal type being matched) is collectable.
 static bool literal_value(Node const* const node, bool const permanent, Value* const out)
 {
     switch (node->kind)
@@ -1208,16 +1267,17 @@ static bool literal_value(Node const* const node, bool const permanent, Value* c
 struct Scope
 {
     NameList names;
-    VECTOR(bool) verbs;
-    VECTOR(bool) captured;          // read by a literal inside the clause: every read shares the value
-    Node const* arrow;           // while compiling -> : the names before fresh can't be bound again
-    size_t fresh;
-    int equality_count;                // names bound again: each repetition is an equality
-    Clauses* owner;              // the literal the clause belongs to (null at the top level)
+    VECTOR(bool) verbs;     // bound with ': a read calls it
+    VECTOR(bool) captured;  // read by a literal inside the clause: every read shares the value
+    Node const* arrow;      // while compiling -> : the names before fresh can't be bound again
+    size_t fresh;           // the first slot -> is binding
+    int equality_count;     // names bound again: each repetition is an equality
+    Clauses* owner;         // the literal the clause belongs to (null at the top level)
     struct Scope* parent;
 };
 typedef struct Scope Scope;
 
+// The slot of a name in this scope only, or -1
 static int scope_find(Scope const* const scope, Name const* const name)
 {
     for (size_t k = 0; k < scope->names.length; k++)
@@ -1278,6 +1338,7 @@ static bool resolve(Scope const* const scope, Name const* const name, Instructio
 
 static Subpattern* compile_subpattern(Node const* const node, Scope* const scope);
 
+// name:type=value, 'name (a verb) or _: the pattern for one input
 static Pattern compile_pattern(Node const* const item, Scope* const scope)
 {
     Pattern pattern = {.slot = -1, .type = item->first};
@@ -1301,6 +1362,7 @@ static Pattern compile_pattern(Node const* const item, Scope* const scope)
     return pattern;
 }
 
+// The value part of a pattern: a literal, =name, a list or an object pattern. NULL for _, which matches anything.
 static Subpattern* compile_subpattern(Node const* const node, Scope* const scope)
 {
     Value literal = {0};
@@ -1407,6 +1469,7 @@ static Subpattern* compile_subpattern(Node const* const node, Scope* const scope
 
 static void compile_expression(Node const* const node, Code* const code, Scope* const scope);
 
+// Is the name in the list?
 static bool name_listed(NameList const* const list, Name const* const name)
 {
     for (size_t i = 0; i < list->length; i++)
@@ -1415,7 +1478,8 @@ static bool name_listed(NameList const* const list, Name const* const name)
     return false;
 }
 
-// literal: the clause belongs to a function literal, so it binds rec
+// One clause: items are its input patterns, body its code. parent is the scope around it (NULL at the top level),
+// owner the literal it belongs to. literal: the clause belongs to a function literal, so it binds rec.
 static Clause compile_clause(Node* const* const items, int const count, Node* const* const body, int const body_count, Node const* const at, Scope* const parent, Clauses* const owner, bool const literal)
 {
     Clause clause = {0};
@@ -1452,11 +1516,13 @@ static Clause compile_clause(Node* const* const items, int const count, Node* co
     return clause;
 }
 
+// An instruction, with the node's position for errors
 static Instruction instruction(Operation const op, Node const* const node)
 {
     return (Instruction){.operation = op, .at = {.line = node->line, .column = node->column}};
 }
 
+// An instruction that carries a name
 static Instruction named_instruction(Operation const op, Node const* const node, char const* const name)
 {
     Instruction result = instruction(op, node);
@@ -1473,6 +1539,7 @@ static void compile_word(Node const* const node, char const* const name, Code* c
     VECTOR_PUSH(*code, emitted);
 }
 
+// Adds a clause last, numbering it: its index is how the comparisons cache finds it
 static void push_clause(Clauses* const clauses, Clause clause)
 {
     if (clauses->length == clauses->capacity)
@@ -1486,6 +1553,7 @@ static void push_clause(Clauses* const clauses, Clause clause)
     clauses->index = NULL;
 }
 
+// The clauses of {patterns => body ; ...}, or the one clause with no inputs of a block {code}
 static Clauses* compile_function(Node const* const node, Scope* const parent, bool const literal)
 {
     Clauses* clauses = allocate_zeroed(sizeof(Clauses));
@@ -1545,6 +1613,7 @@ static void compile_object_builder(Node const* const node, Code* const code, Sco
     VECTOR_PUSH(*code, instruction(OPERATION_OBJECT_END, node));
 }
 
+// Compiles one element of a body. Names bound by -> inside a builder end with it: scope_hide.
 static void compile_expression(Node const* const node, Code* const code, Scope* const scope)
 {
     Value literal = {0};
@@ -1648,14 +1717,23 @@ static void accumulate(SpecificityAccumulator* const accumulator, int const comp
         accumulator->less = true;
 }
 
+// 1 when first is the greater, -1 when it's the smaller, 0 when they're equal. Flags count as 0 and 1, so
+// (is_literal(first), is_literal(second)) gives 1 when only the first is a literal.
+static int compare_numbers(size_t const first, size_t const second)
+{
+    return (first > second) - (first < second);
+}
+
 static int accumulated_result(SpecificityAccumulator const accumulator)
 {
     if (accumulator.incomparable || (accumulator.more && accumulator.less))
         return INCOMPARABLE;
-    return accumulator.more ? 1 : accumulator.less ? -1
-                                                   : 0;
+    if (accumulator.more)
+        return 1;
+    return accumulator.less ? -1 : 0;
 }
 
+// Is the pattern just a literal, like 0 or #red? The clause index groups clauses by these.
 static bool is_literal(Pattern const* const pattern)
 {
     return pattern->subpattern && pattern->subpattern->kind == SUBPATTERN_LITERAL;
@@ -1668,16 +1746,15 @@ static int compare_patterns(Pattern const* const first, Pattern const* const sec
 {
     // A literal is a single value: more specific than anything else that matched it
     if (is_literal(first) || is_literal(second))
-        return is_literal(first) && is_literal(second) ? 0 : is_literal(first) ? 1
-                                                                               : -1;
+        return compare_numbers(is_literal(first), is_literal(second));
     SpecificityAccumulator accumulator = {0};
     accumulate(&accumulator, compare_subpatterns(first->subpattern, second->subpattern));
     accumulate(&accumulator, compare_types(first->type, second->type));
-    accumulate(&accumulator, first->verb == second->verb ? 0 : first->verb ? 1
-                                                                           : -1);
+    accumulate(&accumulator, compare_numbers(first->verb, second->verb));
     return accumulated_result(accumulator);
 }
 
+// [a b] against [a b rest...] and the like. Patterns with items after the rest ([xs... last]) are incomparable.
 static int compare_lists(Subpattern const* const first, Subpattern const* const second)
 {
     if (first->after.length || second->after.length)
@@ -1712,6 +1789,7 @@ static int compare_lists(Subpattern const* const first, Subpattern const* const 
     return accumulated_result(accumulator);
 }
 
+// The pattern for a key in an object pattern, or NULL
 static Pattern const* subpattern_field(Subpattern const* const subpattern, Name const* const key)
 {
     for (size_t i = 0; i < subpattern->fields.length; i++)
@@ -1720,12 +1798,19 @@ static Pattern const* subpattern_field(Subpattern const* const subpattern, Name 
     return NULL;
 }
 
+// A tag, and every key, make a pattern more specific; so does having no rest (it matches fewer objects)
 static int compare_objects(Subpattern const* const first, Subpattern const* const second)
 {
     SpecificityAccumulator accumulator = {0};
     if (first->tag != second->tag)
-        accumulate(&accumulator, !second->tag ? 1 : !first->tag ? -1
-                                                                : INCOMPARABLE);
+    {
+        if (!second->tag)
+            accumulate(&accumulator, 1);
+        else if (!first->tag)
+            accumulate(&accumulator, -1);
+        else
+            accumulate(&accumulator, INCOMPARABLE);     // two different tags
+    }
     for (size_t i = 0; i < first->fields.length; i++)
     {
         Pattern const* other = subpattern_field(second, first->fields.items[i].key);
@@ -1739,6 +1824,7 @@ static int compare_objects(Subpattern const* const first, Subpattern const* cons
     return accumulated_result(accumulator);
 }
 
+// =name only gives a second name, so it doesn't count; no subpattern at all is the least specific
 static int compare_subpatterns(Subpattern const* first, Subpattern const* second)
 {
     if (first && first->kind == SUBPATTERN_ALIAS)
@@ -1758,6 +1844,7 @@ static int compare_subpatterns(Subpattern const* first, Subpattern const* second
     return INCOMPARABLE;
 }
 
+// The same text, where NULL and "" are the same
 static bool same_text(char const* const first, char const* const second)
 {
     if (!first || !second)
@@ -1765,6 +1852,7 @@ static bool same_text(char const* const first, char const* const second)
     return strcmp(first, second) == 0;
 }
 
+// The same type, written the same way
 static bool same_type(Node const* const first, Node const* const second)
 {
     if (!first || !second)
@@ -1779,6 +1867,7 @@ static bool same_type(Node const* const first, Node const* const second)
     return true;
 }
 
+// Is the type one of the members of the union?
 static bool union_has(Node const* const union_type, Node const* const type)
 {
     if (union_type->kind != NODE_TYPE_UNION)
@@ -1789,6 +1878,7 @@ static bool union_has(Node const* const union_type, Node const* const type)
     return false;
 }
 
+// A type is more specific than none, and a member of a union more specific than the union
 static int compare_types(Node const* const first, Node const* const second)
 {
     if (!first && !second)
@@ -1806,6 +1896,7 @@ static int compare_types(Node const* const first, Node const* const second)
     return INCOMPARABLE;
 }
 
+// Input by input, then repeated names: x x is more specific than x y
 static int compare_clauses_uncached(Clause const* const first, Clause const* const second)
 {
     if (first->arity != second->arity)
@@ -1813,8 +1904,7 @@ static int compare_clauses_uncached(Clause const* const first, Clause const* con
     SpecificityAccumulator accumulator = {0};
     for (size_t i = 0; i < first->arity; i++)
         accumulate(&accumulator, compare_patterns(&first->patterns.items[i], &second->patterns.items[i]));
-    accumulate(&accumulator, first->equality_count > second->equality_count ? 1 : first->equality_count < second->equality_count ? -1
-                                                                                                                                 : 0);
+    accumulate(&accumulator, compare_numbers((size_t)first->equality_count, (size_t)second->equality_count));
     return accumulated_result(accumulator);
 }
 
@@ -1843,6 +1933,7 @@ static int compare_clauses(Clause const* const first, Clause const* const second
 // Types at runtime: a matcher checks everything bounded by the type, without iterating over repetitions
 // ---------------------------------------------------------------------------
 
+// k:t in an object type
 struct TypeField
 {
     Name const* key;
@@ -1850,6 +1941,7 @@ struct TypeField
 };
 typedef struct TypeField TypeField;
 
+// An object type, (#tag k:t ...) taken apart for matching
 struct ObjectType
 {
     Tag const* tag;
@@ -1867,6 +1959,7 @@ static struct
     size_t count;
 } object_types = {0};
 
+// The first half of MurmurHash3's finalizer: mixes the high bits of the address into the low ones the table uses
 static size_t hash_pointer(void const* const pointer)
 {
     uintptr_t bits = (uintptr_t)pointer;
@@ -1876,6 +1969,7 @@ static size_t hash_pointer(void const* const pointer)
     return (size_t)bits;
 }
 
+// Records an object type; the table is open-addressed and kept at most half full
 static void object_types_put(Node const* const key, ObjectType* const value)
 {
     if (object_types.count * 2 >= object_types.capacity)
@@ -1907,6 +2001,7 @@ static void object_types_put(Node const* const key, ObjectType* const value)
     object_types.count++;
 }
 
+// The object type of a node, taken apart the first time it's matched
 static ObjectType const* object_type(Node const* const type)
 {
     if (object_types.capacity)
@@ -1937,6 +2032,8 @@ static ObjectType const* object_type(Node const* const type)
     return result;
 }
 
+// Does the value fit the type? A type in an input pattern is a matcher, checked on every call. depth counts
+// how many aliases deep the check is, so a recursive alias stops after one level.
 static bool match_type(Node const* const type, Value const value, int const depth)
 {
     switch (type->kind)
@@ -2030,24 +2127,27 @@ static bool match_type(Node const* const type, Value const value, int const dept
 // The VM's state
 // ---------------------------------------------------------------------------
 
+// A running body: its code, where it is in it, and the Environment of the clause it's the body of
 struct Frame
 {
     Instruction* code;
     size_t length;
-    size_t instruction_index;
+    size_t instruction_index;  // the next instruction to run
     Environment* environment;
 };
 typedef struct Frame Frame;
 
+// An object builder being run: ( ... ) collects its parts here, and makes the object at the )
 struct Builder
 {
-    Tag const* tag;
-    Tag const* spread_tag;
-    Object* base;                   // what the spreads add up to: the first one itself when no one else sees it, or a copy
-    Fields fields;               // the written keys, which win over spreads wherever they are
+    Tag const* tag;         // the written tag, which wins
+    Tag const* spread_tag;  // the tag of the last object spread
+    Object* base;           // what the spreads add up to: the first one itself when no one else sees it, or a copy
+    Fields fields;          // the written keys, which win over spreads wherever they are
 };
 typedef struct Builder Builder;
 
+// A clause that matched, with the Environment its patterns bound
 struct Match
 {
     Clause const* clause;
@@ -2056,16 +2156,17 @@ struct Match
 typedef struct Match Match;
 
 static VECTOR(Value) stack = {0};
-static size_t stack_floor = 0;
-static VECTOR(size_t) marks = {0};
+static size_t stack_floor = 0;                // the innermost builder's mark: values below it can't be taken
+static VECTOR(size_t) marks = {0};            // the floors of the builders around it, to go back to
 static VECTOR(Builder) builders = {0};        // kept when popped, to reuse their memory
 static VECTOR(Frame) frames = {0};
 static VECTOR(Match) others = {0};            // invoke's: the matching clauses, when more than one matches
-static Function* apply_function = NULL;
-static Clauses no_clauses = {0};
-static Position current = {.line = 1, .column = 1};
+static Function* apply_function = NULL;       // '. as a value: calling it calls the function on top
+static Clauses no_clauses = {0};              // for functions made only of a native clause
+static Position current = {.line = 1, .column = 1};   // the instruction running, for errors raised inside natives
 static Environment* pending = NULL;                 // the Environment the next clause tried binds into
 
+// Takes the top value; an error if there's none above the floor
 static Value pop(Position const at)
 {
     if (stack.length <= stack_floor)
@@ -2073,6 +2174,7 @@ static Value pop(Position const at)
     return stack.items[--stack.length];
 }
 
+// Out of line, so push stays small enough to inline
 static void grow_stack(void)
 {
     VECTOR_GROW(stack);
@@ -2087,6 +2189,7 @@ static inline void push(Value const value)
     stack.items[stack.length++] = value;
 }
 
+// The field key of an object: an error if it isn't an object or hasn't got the key
 static Value const* field(Value const object, Name const* const key, Position const at)
 {
     if (object.kind != VALUE_OBJECT)
@@ -2097,6 +2200,7 @@ static Value const* field(Value const object, Name const* const key, Position co
     return found;
 }
 
+// Sets a key in a builder's written fields, replacing it if it's there
 static void set_field(Fields* const fields, Name const* const key, Value const value)
 {
     for (size_t i = 0; i < fields->length; i++)
@@ -2115,6 +2219,7 @@ static void set_field(Fields* const fields, Name const* const key, Value const v
 // Natives: the C side of the prelude's (#native lib= name=) clauses
 // ---------------------------------------------------------------------------
 
+// Arithmetic on two numbers, x and y: expr computes the result from them
 #define NATIVE_ARITHMETIC(name, expr)                                                       \
     static int name(Value const* const arguments, Value* const out, void const* const data) \
     {                                                                                       \
@@ -2127,19 +2232,21 @@ static void set_field(Fields* const fields, Name const* const key, Value const v
         return NATIVE_VALUE;                                                                \
     }
 
+// clang-format off: it would read x * y as a declaration and write x* y
 NATIVE_ARITHMETIC(native_subtract, x - y)
-NATIVE_ARITHMETIC(native_multiply, x* y)
+NATIVE_ARITHMETIC(native_multiply, x * y)
 NATIVE_ARITHMETIC(native_divide, x / y)
 NATIVE_ARITHMETIC(native_modulo, fmod(x, y))
+// clang-format on
 
+// Strings by their bytes; a prefix comes first
 static int compare_strings(String const* const first, String const* const second)
 {
     size_t length = first->length < second->length ? first->length : second->length;
     int comparison = memcmp(first->chars, second->chars, length);
     if (comparison)
         return comparison;
-    return first->length < second->length ? -1 : first->length > second->length ? 1
-                                                                                : 0;
+    return compare_numbers(first->length, second->length);
 }
 
 // Numbers or strings, in order
@@ -2161,6 +2268,7 @@ NATIVE_COMPARISON(native_greater, >)
 NATIVE_COMPARISON(native_less_or_equal, <=)
 NATIVE_COMPARISON(native_greater_or_equal, >=)
 
+// + adds numbers and joins strings
 static int native_add(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
@@ -2170,9 +2278,11 @@ static int native_add(Value const* const arguments, Value* const out, void const
     }
     else if (arguments[0].kind == VALUE_STRING && arguments[1].kind == VALUE_STRING)
     {
-        String* string = new_string(arguments[0].string->chars, arguments[0].string->length + arguments[1].string->length, false);
-        memcpy(string->chars + arguments[0].string->length, arguments[1].string->chars, arguments[1].string->length);
-        string->chars[string->length] = 0;
+        String const* left = arguments[0].string;
+        String const* right = arguments[1].string;
+        String* string = new_blank_string(left->length + right->length, false);
+        memcpy(string->chars, left->chars, left->length);
+        memcpy(string->chars + left->length, right->chars, right->length);
         *out = string_value(string);
     }
     else
@@ -2196,6 +2306,7 @@ static int native_not_equal(Value const* const arguments, Value* const out, void
     return NATIVE_VALUE;
 }
 
+// The text show would print
 static int native_to_string(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
@@ -2312,6 +2423,7 @@ static int native_has(Value const* const arguments, Value* const out, void const
     return NATIVE_VALUE;
 }
 
+// For qsort: keys by their bytes, a prefix first
 static int compare_keys(void const* const first_element, void const* const second_element)
 {
     Name const* first = *(Name const* const*)first_element;
@@ -2340,6 +2452,7 @@ static int native_keys(Value const* const arguments, Value* const out, void cons
     return NATIVE_VALUE;
 }
 
+// For qsort: fields by their keys
 static int compare_fields(void const* const first_element, void const* const second_element)
 {
     return compare_keys(&((Field const*)first_element)->key, &((Field const*)second_element)->key);
@@ -2417,6 +2530,7 @@ static bool parse_number(char const* const source_text, size_t const length, dou
     return true;
 }
 
+// The number a string spells, or #none
 static int native_to_number(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
@@ -2427,6 +2541,7 @@ static int native_to_number(Value const* const arguments, Value* const out, void
     return NATIVE_VALUE;
 }
 
+// Prints a value and a newline; leaves nothing
 static int native_show(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)out;
@@ -2438,6 +2553,7 @@ static int native_show(Value const* const arguments, Value* const out, void cons
     return NATIVE_NOTHING;
 }
 
+// A line from standard input, without its \n (or \r\n); #eof at the end of the input
 static int native_read_line(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)arguments;
@@ -2472,6 +2588,7 @@ static int native_access(Value const* const arguments, Value* const out, void co
     return NATIVE_VALUE;
 }
 
+// The natives the prelude can name, by "lib.name"
 static const struct
 {
     char const* key;
@@ -2505,6 +2622,8 @@ static const struct
 // Loading
 // ---------------------------------------------------------------------------
 
+// The top-level verb with this name, made empty the first time: every clause of it, wherever it's written,
+// joins the same one
 static Function* verb(char const* const text)
 {
     Name* name = intern(text);
@@ -2530,6 +2649,7 @@ static void load_clause(Node const* const definition)
 }
 
 // 'f : {ins => outs} = (#native lib="..." name="...") ;
+// Finds the C function a native clause names; its arity is the number of inputs its signature declares
 static Native native_clause(Node const* const item)
 {
     Node const* object = item->second;
@@ -2563,6 +2683,7 @@ static Native native_clause(Node const* const item)
     return (Native){0};
 }
 
+// A definition without a body: a literal ('f = {...}), a native clause, an alias (name:type = T) or a promise
 static void load_declaration(Node const* const definition)
 {
     Node const* items = definition->first;
@@ -2597,6 +2718,7 @@ static void load_declaration(Node const* const definition)
     // anything else, like pi:number ; is a promise
 }
 
+// Parses a program and loads its definitions; a syntax error ends the program
 static void load(char const* const source)
 {
     Node* program = parse_program(source);   // a syntax error is printed already
@@ -2619,6 +2741,7 @@ static void load(char const* const source)
 // Calling: the most specific clause that matches runs; the native clause, if no other matches
 // ---------------------------------------------------------------------------
 
+// The top values (those above the floor, up to count), for error messages
 static char* describe_top(size_t const count)
 {
     size_t from = stack.length >= count ? stack.length - count : 0;
@@ -2636,6 +2759,7 @@ static char* describe_top(size_t const count)
     return buffer_take(&buffer);
 }
 
+// A function's name for error messages; a literal has none
 static char const* function_name(Function const* const fn)
 {
     return fn->name ? fn->name : "the function";
@@ -2657,6 +2781,8 @@ static bool bind(int const slot, Value const value, Environment* const environme
     return equal(*slot_value, value);
 }
 
+// Matches the value part of a pattern, binding what it names. A list's rest is a view (no copy); an object's
+// rest is a new object with the other keys.
 static bool match_subpattern(Subpattern const* const subpattern, Value const value, Environment* const environment)
 {
     switch (subpattern->kind)
@@ -2720,6 +2846,7 @@ static bool match_subpattern(Subpattern const* const subpattern, Value const val
     return false;
 }
 
+// Matches one input: it must be a function if it's a verb, fit the type, match the subpattern; then it's bound
 static bool match(Pattern const* const pattern, Value const value, Environment* const environment)
 {
     if (pattern->verb && value.kind != VALUE_FUNCTION)
@@ -2731,6 +2858,7 @@ static bool match(Pattern const* const pattern, Value const value, Environment* 
     return bind(pattern->slot, value, environment);
 }
 
+// Matches a clause's patterns against the stack from base up
 static bool match_clause(Clause const* const clause, size_t const base, Environment* const environment)
 {
     for (size_t i = 0; i < clause->arity; i++)
@@ -2739,6 +2867,8 @@ static bool match_clause(Clause const* const clause, size_t const base, Environm
     return true;
 }
 
+// The index for a function's clauses, or NULL when it wouldn't help: fewer than two clauses, clauses taking
+// different numbers of inputs, or no literals to index by
 static ClauseIndex* build_index(Clauses const* const clauses)
 {
     if (clauses->length < 2)
@@ -2817,6 +2947,7 @@ static ClauseReferences const* candidates(Clauses* const clauses, size_t const a
 
 // The result is written in its place on the stack: copying it there after the native wrote it elsewhere would
 // read it back right after it was written, and stall
+// Runs a function's native clause on the top values
 static void call_native(Function const* const fn, Position const at)
 {
     Native const* native = &fn->native;
@@ -2831,6 +2962,7 @@ static void call_native(Function const* const fn, Position const at)
         stack.length++;
 }
 
+// Ends the running body, and frees its Environment if no closure captured it
 static void pop_frame(void)
 {
     release_environment(VECTOR_LAST(frames).environment);
@@ -2861,6 +2993,9 @@ static void try_clause(Clause const* const clause, size_t const available, Claus
     pending = NULL;
 }
 
+// Calls a function: tries its clauses on the top values, picks the most specific one that matches (two that
+// match and neither wins is an error), takes its inputs off the stack and starts its body. The body runs in
+// execute; invoke only pushes the frame. With no clause matching, the native clause runs, if there is one.
 static void invoke(Function* fn, Position const at)
 {
     while (fn->apply)
@@ -2872,18 +3007,18 @@ static void invoke(Function* fn, Position const at)
     }
     size_t available = stack.length - stack_floor;
     Clause const* best = NULL;
-    Environment* best_env = NULL;
+    Environment* best_environment = NULL;
     others.length = 0;
     ClauseReferences const* some = candidates(fn->clauses, available);
     if (some)
     {
         for (size_t k = 0; k < some->length; k++)
-            try_clause(some->items[k], available, &best, &best_env);
+            try_clause(some->items[k], available, &best, &best_environment);
     }
     else
     {
         for (size_t k = 0; k < fn->clauses->length; k++)
-            try_clause(&fn->clauses->items[k], available, &best, &best_env);
+            try_clause(&fn->clauses->items[k], available, &best, &best_environment);
     }
     // Only needed for errors: the most inputs a clause takes, and whether one would reach below the mark
     bool below_mark = false;
@@ -2899,6 +3034,7 @@ static void invoke(Function* fn, Position const at)
                 below_mark = true;
         }
     }
+    // Several matched: the winner is the one more specific than every other
     if (others.length)
     {
         size_t winners = 0;
@@ -2923,7 +3059,7 @@ static void invoke(Function* fn, Position const at)
             runtime_error(at, "%s is ambiguous for %s: the clauses at %s all match", function_name(fn), describe_top(max_arity), where.text);
         }
         best = others.items[winner].clause;
-        best_env = others.items[winner].environment;
+        best_environment = others.items[winner].environment;
         for (size_t candidate = 0; candidate < others.length; candidate++)
             if (candidate != winner)
                 release_environment(others.items[candidate].environment);
@@ -2944,7 +3080,7 @@ static void invoke(Function* fn, Position const at)
         runtime_error(at, "no clause of %s matches %s", function_name(fn), describe_top(max_arity));
     }
     stack.length -= best->arity;
-    Environment* environment = best_env;
+    Environment* environment = best_environment;
     environment->parent = fn->environment;
     if (best->rec_slot >= 0)
         *environment_slot(environment, (uint32_t)best->rec_slot) = function_value(fn);   // a literal's clause
@@ -2955,6 +3091,7 @@ static void invoke(Function* fn, Position const at)
     VECTOR_PUSH(frames, frame);
 }
 
+// '.x as a function: made once per key, a function with only a native clause that reads the field
 static Function* accessor(Name const* const key)
 {
     Name* name = (Name*)key;
@@ -2976,7 +3113,7 @@ static Function* accessor(Name const* const key)
 // Top-level verbs, accessors and literals are permanent, so they aren't roots.
 static void collect(void)
 {
-    static Work work;
+    static Work work = {0};       // kept between collections, to reuse its memory
     work.length = 0;
     for (size_t i = 0; i < stack.length; i++)
         work_value(&work, stack.items[i]);
@@ -3000,6 +3137,8 @@ static void collect(void)
 // Running
 // ---------------------------------------------------------------------------
 
+// Runs instructions until there are no frames left: the main loop. Calls don't recurse in C; invoke pushes a
+// frame and the loop goes on with it.
 static void execute(void)
 {
     while (frames.length)
@@ -3232,6 +3371,7 @@ static void execute(void)
     }
 }
 
+// Sets up the built-in names, loads the prelude and the program, and runs main
 void run_program(char const* const source)
 {
     REC_NAME = intern("rec");

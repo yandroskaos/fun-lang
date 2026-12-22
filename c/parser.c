@@ -19,9 +19,9 @@
 struct Parser
 {
     Lexer lexer;
-    Token lookahead[2];      // lookahead
-    int count;        // tokens in lookahead
-    jmp_buf on_error;
+    Token lookahead[2];  // tokens read but not taken yet: at most two
+    int count;           // how many of them there are
+    jmp_buf on_error;    // a syntax error prints its message and jumps back to parse_program
 };
 typedef struct Parser Parser;
 
@@ -29,6 +29,7 @@ typedef struct Parser Parser;
 // Tokens
 // ---------------------------------------------------------------------------
 
+// The token i places ahead (0 or 1), reading it from the lexer if it isn't read yet
 static Token peek_at(Parser* const parser, int const i)
 {
     while (parser->count <= i)
@@ -36,16 +37,19 @@ static Token peek_at(Parser* const parser, int const i)
     return parser->lookahead[i];
 }
 
+// The next token, without taking it
 static Token peek(Parser* const parser)
 {
     return peek_at(parser, 0);
 }
 
+// Is the next token of this kind?
 static bool at(Parser* const parser, TokenKind const kind)
 {
     return peek(parser).kind == kind;
 }
 
+// Takes the next token
 static Token advance(Parser* const parser)
 {
     Token token = peek(parser);
@@ -54,11 +58,14 @@ static Token advance(Parser* const parser)
     return token;
 }
 
+// Is the token's text exactly this? (Tokens point into the source and aren't terminated.)
 static bool text_is(Token const token, char const* const text)
 {
     return (int)strlen(text) == token.length && strncmp(token.start, text, (size_t)token.length) == 0;
 }
 
+// Prints "line L, column C: Syntax error: ..." and abandons the parse. A TOKEN_ERROR carries the lexer's own
+// message; otherwise the message says what was expected and what was found instead.
 static void error_at(Parser* const parser, Token const token, char const* const format, ...)
 {
     printf("line %d, column %d: Syntax error: ", token.line, token.column);
@@ -81,6 +88,7 @@ static void error_at(Parser* const parser, Token const token, char const* const 
     longjmp(parser->on_error, 1);
 }
 
+// Takes a token of this kind, or reports what was expected
 static Token expect(Parser* const parser, TokenKind const kind)
 {
     if (!at(parser, kind))
@@ -111,6 +119,7 @@ static void expect_char(Parser* const parser, char const character)
     parser->count = 0;
 }
 
+// A node with the token's text and position
 static Node* token_node(NodeKind const kind, Token const token)
 {
     return node_text(kind, token.start, token.length, token.line, token.column);
@@ -120,6 +129,7 @@ static Node* token_node(NodeKind const kind, Token const token)
 // Looking further, with a copy of the lexer
 // ---------------------------------------------------------------------------
 
+// A fresh lexer starting at a token: scanning with it leaves the parser's own lexer and lookahead alone
 static Lexer lexer_at(Token const token)
 {
     return (Lexer){.source = token.start, .position = token.start, .line = token.line, .column = token.column};
@@ -219,6 +229,7 @@ static Node* parse_literal(Parser* const parser)
 
 // --- Patterns: [items] and (items) -----------------------------------------
 
+// [items] or (items), in heads; also object types, which share the syntax: (x:number y:number)
 static Node* parse_structure_pattern(Parser* const parser, NodeKind const kind, TokenKind const close)
 {
     Token open = advance(parser);
@@ -247,6 +258,7 @@ static Node* parse_value(Parser* const parser)
     }
 }
 
+// Is the type this plain name, without arguments? ("type" marks an alias: name:type = T)
 static bool is_type_name(Node const* const type, char const* const name)
 {
     return type && type->kind == NODE_TYPE_NAME && type->count == 0 && strcmp(type->text, name) == 0;
@@ -332,6 +344,7 @@ static Node* parse_item(Parser* const parser, bool const allow_repeat)
 
 // --- Types ------------------------------------------------------------------
 
+// Types until a closing token: a token kind, or (when close_char is set) a '<' or '>' that may be stuck to more
 static Node* parse_type_sequence_until(Parser* const parser, TokenKind const close_kind, char const close_char)
 {
     Token token = peek(parser);
@@ -344,6 +357,7 @@ static Node* parse_type_sequence_until(Parser* const parser, TokenKind const clo
     }
 }
 
+// One type, without unions: a literal, a name with arguments, a list, an object, a function or a group
 static Node* parse_type_primary(Parser* const parser)
 {
     Token token = peek(parser);
@@ -424,6 +438,7 @@ static Node* parse_type_primary(Parser* const parser)
     return NULL;
 }
 
+// A type: primaries separated by |, a union when there is more than one
 static Node* parse_type(Parser* const parser)
 {
     Node* first = parse_type_primary(parser);
@@ -486,6 +501,8 @@ static Node* parse_function(Parser* const parser, Token const open)
     return fn;
 }
 
+// One element of a body: a literal, a word, an accessor, a builder, a function or block, -> bindings, or
+// :type=value. A body is a flat sequence of these, run left to right on the stack.
 static Node* parse_expression(Parser* const parser)
 {
     Token token = peek(parser);
@@ -524,13 +541,13 @@ static Node* parse_expression(Parser* const parser)
         case TOKEN_IDENTIFIER:
             advance(parser);
             return token_node(NODE_NAME, token);
-        case TOKEN_DOT:
+        case TOKEN_DOT:     // . alone: apply the function on top, a word like any other
             advance(parser);
             return token_node(NODE_NAME, token);
         case TOKEN_ACCESS:
             advance(parser);
             return token_node(NODE_ACCESS, token);
-        case TOKEN_ELLIPSIS:
+        case TOKEN_ELLIPSIS:     // ... in a list builder: spreads the list on top into the one being built
             advance(parser);
             return node_new(NODE_SPREAD, token.line, token.column);
         case TOKEN_LEFT_BRACKET:
@@ -627,6 +644,7 @@ static Node* parse_top_level(Parser* const parser)
     return clause;
 }
 
+// The whole program, or NULL after printing a syntax error (the first one: parsing stops there)
 Node* parse_program(char const* const source)
 {
     Parser parser = {0};

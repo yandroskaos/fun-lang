@@ -1,9 +1,13 @@
+// The syntax tree: building nodes, and printing them as S-expressions (what fun-parse shows, and what the
+// parser tests in tests/*.out compare against).
+
 #include <stdlib.h>
 #include <string.h>
 #include "ast.h"
 
 // Nodes live until the program exits: a parser run is short, so nothing is freed.
 
+// An empty node of a kind, at a position in the source; its other fields start empty
 Node* node_new(NodeKind const kind, int const line, int const column)
 {
     Node* node = malloc(sizeof(Node));
@@ -11,6 +15,7 @@ Node* node_new(NodeKind const kind, int const line, int const column)
     return node;
 }
 
+// A node with a copy of a token's text, made into a C string
 Node* node_text(NodeKind const kind, char const* const start, int const length, int const line, int const column)
 {
     Node* node = node_new(kind, line, column);
@@ -20,6 +25,7 @@ Node* node_text(NodeKind const kind, char const* const start, int const length, 
     return node;
 }
 
+// Appends a child, doubling the room when it's full
 void node_add(Node* const parent, Node* const child)
 {
     if (parent->count == parent->capacity)
@@ -30,6 +36,7 @@ void node_add(Node* const parent, Node* const child)
     parent->children[parent->count++] = child;
 }
 
+// The children, each after a space
 static void print_children(FILE* const out, Node const* const node)
 {
     for (int i = 0; i < node->count; i++)
@@ -39,6 +46,7 @@ static void print_children(FILE* const out, Node const* const node)
     }
 }
 
+// (label child child ...)
 static void print_list(FILE* const out, char const* const label, Node const* const node)
 {
     fprintf(out, "(%s", label);

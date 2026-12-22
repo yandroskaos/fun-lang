@@ -10,13 +10,13 @@ enum TokenKind
     TOKEN_ERROR,
     TOKEN_NUMBER,
     TOKEN_STRING,
-    TOKEN_IDENTIFIER,          // name: letters, digits, "_" (true and false too: the parser makes them booleans)
-    TOKEN_QUOTED_NAME,       // 'name, 'symbol, '. or '.x: a function, operator or accessor as a value
-    TOKEN_TAG,         // #name
-    TOKEN_SYMBOL,         // a run of symbol characters <>=+-*/%!&| other than the three below: an operator name
-    TOKEN_ARROW,       // =>
-    TOKEN_EQUALS,          // =
-    TOKEN_BAR,         // |
+    TOKEN_IDENTIFIER,   // name: letters, digits, "_" (true and false too: the parser makes them booleans)
+    TOKEN_QUOTED_NAME,  // 'name, 'symbol, '. or '.x: a function, operator or accessor as a value
+    TOKEN_TAG,          // #name
+    TOKEN_SYMBOL,       // a run of symbol characters <>=+-*/%!&| other than the three below: an operator name
+    TOKEN_ARROW,        // =>
+    TOKEN_EQUALS,       // =
+    TOKEN_BAR,          // |
     TOKEN_LEFT_BRACKET,
     TOKEN_RIGHT_BRACKET,
     TOKEN_LEFT_PARENTHESIS,
@@ -26,20 +26,20 @@ enum TokenKind
     TOKEN_COLON,
     TOKEN_SEMICOLON,
     TOKEN_UNDERSCORE,
-    TOKEN_DOT,         // .
-    TOKEN_ACCESS,      // .x: a field accessor ("." stuck to a name)
-    TOKEN_ELLIPSIS     // ...
+    TOKEN_DOT,          // .
+    TOKEN_ACCESS,       // .x: a field accessor ("." stuck to a name)
+    TOKEN_ELLIPSIS      // ...
 };
 typedef enum TokenKind TokenKind;
 
 struct Token
 {
     TokenKind kind;
-    char const* start;   // points into the source; not terminated
+    char const* start;  // points into the source; not terminated
     int length;
     int line;
     int column;
-    char const* error;   // for TOKEN_ERROR
+    char const* error;  // for TOKEN_ERROR
 };
 typedef struct Token Token;
 

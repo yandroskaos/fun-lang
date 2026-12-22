@@ -1,3 +1,6 @@
+// The lexer: turns source text into tokens, one at a time, on demand. Its whole state is a Lexer (where it is,
+// and the line and column there), so copying a Lexer is a cheap bookmark the parser can use to look ahead.
+
 #include <ctype.h>
 #include <stdbool.h>
 #include <string.h>
@@ -15,6 +18,7 @@ void lexer_restart(Lexer* const lexer, char const* const at, int const line, int
     lexer->column = column;
 }
 
+// One character forward, keeping the line and column that error messages report
 static void advance(Lexer* const lexer)
 {
     if (*lexer->position == '\n')
@@ -29,11 +33,14 @@ static void advance(Lexer* const lexer)
     lexer->position++;
 }
 
+// Characters that make up operator names; a run of them is one token, so <= or ++ are names like any other
 static bool is_symbol(char const character)
 {
     return character != 0 && strchr("<>=+-*/%!&|", character) != NULL;
 }
 
+// Names start with a letter (an initial _ is the wildcard, and a name can't start with it) and go on with
+// letters, digits and _
 static bool is_name_start(char const character)
 {
     return isalpha((unsigned char)character);
@@ -90,11 +97,15 @@ static char const* skip_blank(Lexer* const lexer)
     }
 }
 
+// The token from start to where the lexer is now
 static Token make_token(Lexer const* const lexer, TokenKind const kind, char const* const start, int const line, int const column)
 {
     return (Token){.kind = kind, .start = start, .length = (int)(lexer->position - start), .line = line, .column = column};
 }
 
+// The next token. The order of the tests matters: a number comes before the symbols, so -1 is a number while
+// - alone (or a - followed by a space) is the operator. Errors come back as TOKEN_ERROR tokens, never as exits:
+// the parser reports them with their position.
 Token lexer_next(Lexer* const lexer)
 {
     char const* error = skip_blank(lexer);
@@ -135,6 +146,7 @@ Token lexer_next(Lexer* const lexer)
         return make_token(lexer, TOKEN_IDENTIFIER, start, line, column);
     }
 
+    // Strings: no escapes, and they can't span lines, so a missing " is reported on its own line
     if (character == '"')
     {
         advance(lexer);
@@ -228,6 +240,7 @@ Token lexer_next(Lexer* const lexer)
         return make_token(lexer, TOKEN_DOT, start, line, column);
     }
 
+// Single-character punctuation
     advance(lexer);
     switch (character)
     {
@@ -253,6 +266,7 @@ Token lexer_next(Lexer* const lexer)
     return token;
 }
 
+// How a kind of token reads in an error message: "expected a name", "expected ';'"
 char const* token_kind_name(TokenKind const kind)
 {
     switch (kind)
