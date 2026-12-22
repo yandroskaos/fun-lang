@@ -421,6 +421,7 @@ struct List
     Value* items;      // only in a list that owns its items
     uint32_t begin;    // the items are base->items[begin] up to (not including) base->items[end]
     uint32_t end;
+    bool references;   // in a list that owns its items: some item points into the heap, so tracing looks at them
 };
 
 static size_t list_length(List const* const list)
@@ -639,11 +640,20 @@ static String* new_string(char const* const text, size_t const length, bool cons
     return string;
 }
 
-// A list that owns items: an array of count values from allocate, which the list frees when it's collected
+// Does the value point into the heap? Numbers, booleans and tags live in the value itself.
+static bool is_reference(Value const value)
+{
+    return value.kind == VALUE_STRING || value.kind == VALUE_LIST || value.kind == VALUE_OBJECT || value.kind == VALUE_FUNCTION;
+}
+
+// A list that owns items: an array of count values from allocate, which the list frees when it's collected. It
+// notes whether any item points into the heap: a list of numbers costs a collection nothing, however long it is.
 static List* new_list(Value* const items, size_t const count)
 {
     List* list = pool_get(&list_pool);
     *list = (List){.base = list, .items = items, .begin = 0, .end = (uint32_t)count};
+    for (size_t i = 0; i < count && !list->references; i++)
+        list->references = is_reference(items[i]);
     heap_init(&list->header, HEAP_LIST, false);
     return list;
 }
@@ -829,7 +839,7 @@ static void trace(HeapObject const* const heap_object, Work* const work)
             List const* list = (List const*)heap_object;
             if (list->base != list)
                 VECTOR_PUSH(*work, (HeapObject*)&list->base->header);
-            else
+            else if (list->references)
                 for (uint32_t i = 0; i < list->end; i++)
                     work_value(work, list->items[i]);
             break;
@@ -2381,7 +2391,7 @@ static int native_set(Value const* const arguments, Value* const out, void const
     (void)data;
     if (arguments[0].kind == VALUE_LIST)
     {
-        List const* list = arguments[0].list;
+        List* list = arguments[0].list;
         Value const* slot = list_slot(list, arguments[1]);
         if (!slot)
             return NATIVE_NO_MATCH;
@@ -2391,6 +2401,7 @@ static int native_set(Value const* const arguments, Value* const out, void const
         if (list->base == list && !list->header.shared)
         {       // no one else sees it: in place, and the result is the list itself
             list->items[i] = arguments[2];
+            list->references = list->references || is_reference(arguments[2]);
             return NATIVE_VALUE;
         }
         Value* items = allocate(sizeof(Value) * length);
