@@ -6,10 +6,8 @@
 
 Node* node_new(NodeKind kind, int line, int column)
 {
-    Node* node = calloc(1, sizeof(Node));
-    node->kind = kind;
-    node->line = line;
-    node->column = column;
+    Node* node = malloc(sizeof(Node));
+    *node = (Node){.kind = kind, .line = line, .column = column};
     return node;
 }
 

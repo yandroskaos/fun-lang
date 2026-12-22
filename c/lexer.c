@@ -4,10 +4,7 @@
 
 void lexer_init(Lexer* lexer, char const* source)
 {
-    lexer->source = source;
-    lexer->position = source;
-    lexer->line = 1;
-    lexer->column = 1;
+    *lexer = (Lexer){.source = source, .position = source, .line = 1, .column = 1};
 }
 
 void lexer_restart(Lexer* lexer, char const* at, int line, int column)
@@ -94,28 +91,21 @@ static char const* skip_blank(Lexer* lexer)
 
 static Token make_token(Lexer* lexer, TokenKind kind, char const* start, int line, int column)
 {
-    Token token;
-    token.kind = kind;
-    token.start = start;
-    token.length = (int)(lexer->position - start);
-    token.line = line;
-    token.column = column;
-    token.error = NULL;
-    return token;
+    return (Token){.kind = kind, .start = start, .length = (int)(lexer->position - start), .line = line, .column = column};
 }
 
 Token lexer_next(Lexer* lexer)
 {
-    char const* runtime_error = skip_blank(lexer);
+    char const* error = skip_blank(lexer);
     char const* start = lexer->position;
     int line = lexer->line;
     int column = lexer->column;
     char character = *lexer->position;
 
-    if (runtime_error)
+    if (error)
     {
         Token token = make_token(lexer, TOKEN_ERROR, start, line, column);
-        token.error = runtime_error;
+        token.error = error;
         return token;
     }
     if (character == 0)

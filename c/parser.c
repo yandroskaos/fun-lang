@@ -121,10 +121,7 @@ static Node* token_node(NodeKind kind, Token token)
 
 static Lexer lexer_at(Token token)
 {
-    Lexer lexer;
-    lexer_init(&lexer, token.start);
-    lexer_restart(&lexer, token.start, token.line, token.column);
-    return lexer;
+    return (Lexer){.source = token.start, .position = token.start, .line = token.line, .column = token.column};
 }
 
 // After "{": is there a "=>" at this level before the "}" (or ";") that ends it?
@@ -631,9 +628,8 @@ static Node* parse_top_level(Parser* parser)
 
 Node* parse_program(char const* source)
 {
-    Parser parser;
+    Parser parser = {0};
     lexer_init(&parser.lexer, source);
-    parser.count = 0;
     if (setjmp(parser.on_error))
         return NULL;
     Node* program = node_new(NODE_PROGRAM, 1, 1);

@@ -364,52 +364,31 @@ typedef struct Value Value;
 
 static Value number_value(double number)
 {
-    Value value;
-    value.kind = VALUE_NUMBER;
-    value.number = number;
-    return value;
+    return (Value){.kind = VALUE_NUMBER, .number = number};
 }
 static Value boolean_value(bool boolean)
 {
-    Value value;
-    value.kind = VALUE_BOOLEAN;
-    value.boolean = boolean;
-    return value;
+    return (Value){.kind = VALUE_BOOLEAN, .boolean = boolean};
 }
 static Value tag_value(Tag const* tag)
 {
-    Value value;
-    value.kind = VALUE_TAG;
-    value.tag = tag;
-    return value;
+    return (Value){.kind = VALUE_TAG, .tag = tag};
 }
 static Value string_value(String* string)
 {
-    Value value;
-    value.kind = VALUE_STRING;
-    value.string = string;
-    return value;
+    return (Value){.kind = VALUE_STRING, .string = string};
 }
 static Value list_value(List* list)
 {
-    Value value;
-    value.kind = VALUE_LIST;
-    value.list = list;
-    return value;
+    return (Value){.kind = VALUE_LIST, .list = list};
 }
 static Value object_value(Object* object)
 {
-    Value value;
-    value.kind = VALUE_OBJECT;
-    value.object = object;
-    return value;
+    return (Value){.kind = VALUE_OBJECT, .object = object};
 }
 static Value function_value(Function* function)
 {
-    Value value;
-    value.kind = VALUE_FUNCTION;
-    value.function = function;
-    return value;
+    return (Value){.kind = VALUE_FUNCTION, .function = function};
 }
 
 struct String
@@ -574,8 +553,10 @@ struct Pool
 };
 typedef struct Pool Pool;
 
-static Pool list_pool = {NULL, sizeof(List)}, object_pool = {NULL, sizeof(Object)}, function_pool = {NULL, sizeof(Function)},
-            environment_pool = {NULL, sizeof(Environment)};
+static Pool list_pool = {.size = sizeof(List)};
+static Pool object_pool = {.size = sizeof(Object)};
+static Pool function_pool = {.size = sizeof(Function)};
+static Pool environment_pool = {.size = sizeof(Environment)};
 
 static void* pool_get(Pool* pool)
 {
@@ -599,7 +580,7 @@ static struct
     HeapObject* all;
     size_t since;
     size_t threshold;
-} heap = {NULL, 0, HEAP_MINIMUM};
+} heap = {.threshold = HEAP_MINIMUM};
 
 static void heap_link(HeapObject* object)
 {
@@ -611,12 +592,7 @@ static void heap_link(HeapObject* object)
 
 static void heap_init(HeapObject* object, HeapType type, bool permanent)
 {
-    object->type = type;
-    object->marked = false;
-    object->permanent = permanent;
-    object->listed = false;
-    object->shared = false;
-    object->next = NULL;
+    *object = (HeapObject){.type = type, .permanent = permanent};
     if (!permanent)
         heap_link(object);
 }
@@ -635,35 +611,25 @@ static String* new_string(char const* text, size_t length, bool permanent)
 static List* new_list(Value* items, size_t count)
 {
     List* list = pool_get(&list_pool);
+    *list = (List){.base = list, .items = items, .begin = 0, .end = (uint32_t)count};
     heap_init(&list->header, HEAP_LIST, false);
-    list->base = list;
-    list->items = items;
-    list->begin = 0;
-    list->end = (uint32_t)count;
     return list;
 }
 
 static List* list_slice(List const* list, size_t from, size_t to)
 {
     List* view = pool_get(&list_pool);
+    *view = (List){.base = list->base, .begin = list->begin + (uint32_t)from, .end = list->begin + (uint32_t)to};
     heap_init(&view->header, HEAP_LIST, false);
-    view->base = list->base;
     ((List*)list->base)->header.shared = true;       // the view sees its items
-    view->items = NULL;
-    view->begin = list->begin + (uint32_t)from;
-    view->end = list->begin + (uint32_t)to;
     return view;
 }
 
 static Object* new_object(void)
 {
     Object* object = pool_get(&object_pool);
+    *object = (Object){0};
     heap_init(&object->header, HEAP_OBJECT, false);
-    object->tag = NULL;
-    object->fields = NULL;
-    object->count = object->capacity = 0;
-    object->index = NULL;
-    object->index_capacity = 0;
     return object;
 }
 
@@ -675,7 +641,7 @@ static void object_append(Object* object, Name const* key, Value value)
         object->capacity = object->capacity ? object->capacity * 2 : 4;
         object->fields = reallocate(object->fields, sizeof(Field) * object->capacity);
     }
-    object->fields[object->count++] = (Field){key, value};
+    object->fields[object->count++] = (Field){.key = key, .value = value};
     if (object->index && object->count * 2 <= object->index_capacity)
         index_put(object->index, object->index_capacity, key, object->count - 1);
     else if (object->count > OBJECT_LINEAR_LIMIT)
@@ -722,7 +688,7 @@ static void share(Value value)
 static Function* new_function(bool permanent)
 {
     Function* function = pool_get(&function_pool);
-    memset(function, 0, sizeof *function);
+    *function = (Function){0};
     heap_init(&function->header, HEAP_FUNCTION, permanent);
     return function;
 }
@@ -731,8 +697,7 @@ static Function* new_function(bool permanent)
 static Environment* new_environment(void)
 {
     Environment* environment = pool_get(&environment_pool);
-    heap_init(&environment->header, HEAP_ENVIRONMENT, true);
-    environment->header.permanent = false;
+    environment->header = (HeapObject){.type = HEAP_ENVIRONMENT};   // not in the heap's list
     environment->parent = NULL;
     environment->count = 0;
     environment->extra_capacity = 0;
@@ -1315,7 +1280,7 @@ static Subpattern* compile_subpattern(Node const* node, Scope* scope);
 
 static Pattern compile_pattern(Node const* item, Scope* scope)
 {
-    Pattern pattern = {-1, false, item->first, NULL};
+    Pattern pattern = {.slot = -1, .type = item->first};
     Name const* name = NULL;
     if (item->text)
     {
@@ -1405,7 +1370,7 @@ static Subpattern* compile_subpattern(Node const* node, Scope* scope)
                     // (x): key x, bound to x; (x=p): bound to p; (x=0), (pos=(...)): the field must match
                     Name const* key = intern(child->text);
                     Name const* name = key;
-                    Pattern pattern = {-1, false, child->first, NULL};
+                    Pattern pattern = {.slot = -1, .type = child->first};
                     if (child->second && child->second->kind == NODE_NAME)
                     {
                         name = intern(child->second->text);
@@ -1420,7 +1385,7 @@ static Subpattern* compile_subpattern(Node const* node, Scope* scope)
                     for (size_t existing = 0; existing < subpattern->fields.length; existing++)
                         if (subpattern->fields.items[existing].key == key)
                             load_error(child, "the key %s appears twice", child->text);
-                    SubpatternField field = {key, pattern};
+                    SubpatternField field = {.key = key, .pattern = pattern};
                     VECTOR_PUSH(subpattern->fields, field);
                 }
                 else
@@ -1481,7 +1446,7 @@ static Clause compile_clause(Node* const* items, int count, Node* const* body, i
             }
         }
     }
-    clause.at = (Position){at->line, at->column};
+    clause.at = (Position){.line = at->line, .column = at->column};
     free(scope.names.items);
     free(scope.verbs.items);
     free(scope.captured.items);
@@ -1490,10 +1455,7 @@ static Clause compile_clause(Node* const* items, int count, Node* const* body, i
 
 static Instruction instruction(Operation op, Node const* node)
 {
-    Instruction result = {0};
-    result.operation = op;
-    result.at = (Position){node->line, node->column};
-    return result;
+    return (Instruction){.operation = op, .at = {.line = node->line, .column = node->column}};
 }
 
 static Instruction named_instruction(Operation op, Node const* node, char const* name)
@@ -1968,7 +1930,7 @@ static ObjectType const* object_type(Node const* type)
         }
         else if (child->text)
         {
-            TypeField type_field = {intern(child->text), child->first};
+            TypeField type_field = {.key = intern(child->text), .type = child->first};
             VECTOR_PUSH(result->fields, type_field);
         }
     }
@@ -2102,7 +2064,7 @@ static VECTOR(Frame) frames;
 static VECTOR(Match) others;            // invoke's: the matching clauses, when more than one matches
 static Function* apply_function;
 static Clauses no_clauses;
-static Position current = {1, 1};
+static Position current = {.line = 1, .column = 1};
 static Environment* pending;                 // the Environment the next clause tried binds into
 
 static Value pop(Position at)
@@ -2146,7 +2108,7 @@ static void set_field(Fields* fields, Name const* key, Value value)
             return;
         }
     }
-    Field entry = {key, value};
+    Field entry = {.key = key, .value = value};
     VECTOR_PUSH(*fields, entry);
 }
 
@@ -2597,7 +2559,7 @@ static Native native_clause(Node const* item)
     buffer_format(&key, "%s.%s", library, name);
     for (size_t i = 0; i < sizeof NATIVES / sizeof NATIVES[0]; i++)
         if (strcmp(NATIVES[i].key, key.text) == 0)
-            return (Native){(size_t)item->first->first->count, NATIVES[i].implementation, NULL};
+            return (Native){.arity = (size_t)item->first->first->count, .implementation = NATIVES[i].implementation};
     load_error(object, "there's no native %s", key.text);
     return (Native){0};
 }
@@ -2820,7 +2782,7 @@ static ClauseIndex* build_index(Clauses const* clauses)
             seen = equal(index->buckets.items[j].key, key);
         if (seen)
             continue;
-        Bucket bucket = {key, {0}};
+        Bucket bucket = {.key = key};
         for (size_t clause_number = 0; clause_number < clauses->length; clause_number++)
         {
             Pattern const* pattern = &clauses->items[clause_number].patterns.items[position];
@@ -2894,8 +2856,8 @@ static void try_clause(Clause const* clause, size_t available, Clause const** be
     else
     {
         if (others.length == 0)
-            VECTOR_PUSH(others, ((Match){*best, *best_environment}));
-        VECTOR_PUSH(others, ((Match){clause, pending}));
+            VECTOR_PUSH(others, ((Match){.clause = *best, .environment = *best_environment}));
+        VECTOR_PUSH(others, ((Match){.clause = clause, .environment = pending}));
     }
     pending = NULL;
 }
@@ -2990,7 +2952,7 @@ static void invoke(Function* fn, Position at)
     // A tail call: the caller has nothing left to do, so its frame goes
     if (frames.length && VECTOR_LAST(frames).instruction_index >= VECTOR_LAST(frames).length)
         pop_frame();
-    Frame frame = {best->code.items, best->code.length, 0, environment};
+    Frame frame = {.code = best->code.items, .length = best->code.length, .instruction_index = 0, .environment = environment};
     VECTOR_PUSH(frames, frame);
 }
 
@@ -3005,7 +2967,7 @@ static Function* accessor(Name const* key)
         fn->name = buffer_take(&buffer);
         fn->clauses = &no_clauses;
         fn->has_native = true;
-        fn->native = (Native){1, native_access, key};
+        fn->native = (Native){.arity = 1, .implementation = native_access, .data = key};
         name->accessor = fn;
     }
     return name->accessor;
@@ -3287,7 +3249,7 @@ void run_program(char const* source)
         fflush(stdout);
         exit(1);
     }
-    invoke(main_name->global, (Position){1, 1});
+    invoke(main_name->global, (Position){.line = 1, .column = 1});
     execute();
     fflush(stdout);
 }
