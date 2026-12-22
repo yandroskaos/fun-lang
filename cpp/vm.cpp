@@ -9,8 +9,14 @@
 // the last instruction of its frame replaces it, so every tail call runs in constant space. Builders mark the
 // stack height ("the floor"): taking a value from below it is an error.
 //
-// Memory: values are shared_ptrs. Closures can't form cycles: a closure holds the environment it was made in,
-// whose bindings were all made before it, and rec lives in the environment of a call, not in the closure's.
+// Memory: a value is a kind and a payload, copied as plain bytes. Strings, lists, objects, functions and environments
+// live in a heap collected by mark and sweep. Collection only happens between instructions, where everything alive
+// is reachable from the stack, the frames, the builders and the Env being bound into: nothing in a C++ local
+// can be missed. Top-level verbs and the literals in the code are permanent: never collected.
+//
+// A call's Env is the exception: only a closure can hold an Env, so one no closure captured is freed as soon as its
+// frame ends, still warm in the cache. A captured Env joins the heap. An Env's parent is a closure's Env, so it
+// joined the heap when that closure was made.
 
 #include "vm.hpp"
 
@@ -25,7 +31,6 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <variant>
 #include <vector>
 
 #include "parser.hpp"
@@ -53,64 +58,192 @@ const Tag *tag(const std::string &name) {
     return t.get();
 }
 
-struct Value;
-struct Obj;
-struct Fn;
-using List = std::vector<Value>;
-using StrPtr = std::shared_ptr<const std::string>;
-using ObjPtr = std::shared_ptr<const Obj>;
-using FnPtr = std::shared_ptr<Fn>;
+// ---------------------------------------------------------------------------
+// The heap: strings, lists, objects, functions and environments are GcObjs, collected by mark and sweep
+// ---------------------------------------------------------------------------
 
-// A list value: a view of shared, immutable items. Taking the rest of a list ([x xs...]) makes a new view of the
-// same items, without copying them.
-class ListRef {
-public:
-    ListRef() = default;
-    explicit ListRef(List items);
-    std::size_t size() const { return end_ - begin_; }
-    const Value &operator[](std::size_t i) const;
-    const Value *begin() const;
-    const Value *end() const;
-    ListRef slice(std::size_t from, std::size_t to) const {
-        return ListRef(data_, begin_ + static_cast<std::uint32_t>(from), begin_ + static_cast<std::uint32_t>(to));
+struct GcObj {
+    GcObj *gc_next = nullptr;
+    bool marked = false;
+    bool permanent = false;      // never collected, and holds nothing collectable
+    bool listed = true;          // in the heap's list; an Env no closure captured isn't
+    virtual ~GcObj() = default;
+    virtual void trace(std::vector<GcObj *> &work) const = 0;   // pushes the objects this one holds
+};
+
+// operator new and delete with a free list per type: objects are made and dropped all the time
+template <typename T>
+struct Pooled {
+    static void *&free_list() {
+        static void *head = nullptr;
+        return head;
     }
-    bool same(const ListRef &o) const { return data_ == o.data_ && begin_ == o.begin_ && end_ == o.end_; }
+    static void *operator new(std::size_t size) {
+        void *&head = free_list();
+        if (head && size == sizeof(T)) {
+            void *p = head;
+            head = *static_cast<void **>(p);
+            return p;
+        }
+        return ::operator new(std::max(size, sizeof(void *)));
+    }
+    static void operator delete(void *p, std::size_t size) {
+        if (size != sizeof(T)) {
+            ::operator delete(p);
+            return;
+        }
+        void *&head = free_list();
+        *static_cast<void **>(p) = head;
+        head = p;
+    }
+};
+
+#ifndef GC_MINIMUM
+#define GC_MINIMUM 100000   // objects made before the first collection; a stress build sets it low
+#endif
+
+class Heap {
+public:
+    template <typename T, typename... Args>
+    T *make(Args &&...args) {
+        T *o = new T(std::forward<Args>(args)...);
+        o->gc_next = all_;
+        all_ = o;
+        since_++;
+        return o;
+    }
+
+    template <typename T, typename... Args>
+    T *make_permanent(Args &&...args) {
+        T *o = new T(std::forward<Args>(args)...);
+        o->permanent = true;
+        return o;
+    }
+
+    // An object made outside the heap, which now joins it
+    void adopt(GcObj *o) {
+        o->listed = true;
+        o->gc_next = all_;
+        all_ = o;
+        since_++;
+    }
+
+    bool should_collect() const { return since_ >= threshold_; }
+
+    // Marks everything reachable from the roots in work, then frees the rest
+    void collect(std::vector<GcObj *> &work) {
+        while (!work.empty()) {
+            GcObj *o = work.back();
+            work.pop_back();
+            if (!o || o->marked || o->permanent) continue;
+            if (!o->listed) {            // a frame's Env: reached only from the roots, so no cycle comes back to it
+                o->trace(work);
+                continue;
+            }
+            o->marked = true;
+            o->trace(work);
+        }
+        std::size_t live = 0;
+        GcObj **link = &all_;
+        while (GcObj *o = *link) {
+            if (o->marked) {
+                o->marked = false;
+                live++;
+                link = &o->gc_next;
+            } else {
+                *link = o->gc_next;
+                delete o;
+            }
+        }
+        since_ = 0;
+        threshold_ = std::max<std::size_t>(GC_MINIMUM, live);   // the next collection, once the heap has doubled
+    }
 
 private:
-    ListRef(std::shared_ptr<const List> data, std::uint32_t begin, std::uint32_t end)
-        : data_(std::move(data)), begin_(begin), end_(end) {}
-    std::shared_ptr<const List> data_;
-    std::uint32_t begin_ = 0, end_ = 0;
+    GcObj *all_ = nullptr;
+    std::size_t since_ = 0, threshold_ = GC_MINIMUM;
 };
 
+Heap &heap() {
+    static Heap h;
+    return h;
+}
+
+struct Str;
+struct List;
+struct Obj;
+struct Fn;
+
+// A value: a kind and a payload, copied as plain bytes
 struct Value {
-    std::variant<double, bool, const Tag *, StrPtr, ListRef, ObjPtr, FnPtr> v;
+    enum Kind : std::uint8_t { Num, Bool, TagK, StrK, ListK, ObjK, FnK };
+    Kind kind = Num;
+    union {
+        double d;
+        bool b;
+        const Tag *t;
+        Str *s;
+        List *l;
+        Obj *o;
+        Fn *f;
+    };
 
-    Value() : v(0.0) {}
-    Value(double d) : v(d) {}
-    Value(bool b) : v(b) {}
-    Value(const Tag *t) : v(t) {}
-    Value(StrPtr s) : v(std::move(s)) {}
-    Value(ListRef l) : v(std::move(l)) {}
-    Value(ObjPtr o) : v(std::move(o)) {}
-    Value(FnPtr f) : v(std::move(f)) {}
-    static Value str(std::string s) { return Value(std::make_shared<const std::string>(std::move(s))); }
-    static Value list(List l) { return Value(ListRef(std::move(l))); }
+    Value() : d(0) {}
+    Value(double x) : kind(Num), d(x) {}
+    Value(bool x) : kind(Bool), b(x) {}
+    Value(const Tag *x) : kind(TagK), t(x) {}
+    Value(Str *x) : kind(StrK), s(x) {}
+    Value(List *x) : kind(ListK), l(x) {}
+    Value(Obj *x) : kind(ObjK), o(x) {}
+    Value(Fn *x) : kind(FnK), f(x) {}
+    static Value str(std::string text);
+    static Value list(std::vector<Value> items);
 
-    const double *num() const { return std::get_if<double>(&v); }
-    const bool *boolean() const { return std::get_if<bool>(&v); }
-    const Tag *tagp() const { auto p = std::get_if<const Tag *>(&v); return p ? *p : nullptr; }
-    const std::string *string() const { auto p = std::get_if<StrPtr>(&v); return p ? p->get() : nullptr; }
-    const ListRef *listp() const { return std::get_if<ListRef>(&v); }
-    const Obj *obj() const { auto p = std::get_if<ObjPtr>(&v); return p ? p->get() : nullptr; }
-    FnPtr fn() const { auto p = std::get_if<FnPtr>(&v); return p ? *p : nullptr; }
+    const double *num() const { return kind == Num ? &d : nullptr; }
+    const bool *boolean() const { return kind == Bool ? &b : nullptr; }
+    const Tag *tagp() const { return kind == TagK ? t : nullptr; }
+    const std::string *string() const;
+    const List *listp() const { return kind == ListK ? l : nullptr; }
+    const Obj *obj() const { return kind == ObjK ? o : nullptr; }
+    Fn *fn() const { return kind == FnK ? f : nullptr; }
+    GcObj *heap_object() const;
 };
 
-ListRef::ListRef(List items)
-    : data_(std::make_shared<const List>(std::move(items))), begin_(0), end_(static_cast<std::uint32_t>(data_->size())) {}
-const Value &ListRef::operator[](std::size_t i) const { return (*data_)[begin_ + i]; }
-const Value *ListRef::begin() const { return data_ ? data_->data() + begin_ : nullptr; }
-const Value *ListRef::end() const { return data_ ? data_->data() + end_ : nullptr; }
+void trace_value(const Value &v, std::vector<GcObj *> &work) {
+    if (GcObj *o = v.heap_object()) work.push_back(o);
+}
+
+struct Str : GcObj, Pooled<Str> {
+    std::string text;
+    explicit Str(std::string t) : text(std::move(t)) {}
+    void trace(std::vector<GcObj *> &) const override {}
+};
+
+// A list: its own items, or a view of another list's. Taking the rest of a list ([x xs...]) makes a view,
+// without copying the items.
+struct List : GcObj, Pooled<List> {
+    const List *base;                // the list that owns the items: this one, or the one this is a view of
+    std::vector<Value> items;        // only in a list that owns its items
+    std::uint32_t begin_ = 0, end_ = 0;
+
+    explicit List(std::vector<Value> v)
+        : base(this), items(std::move(v)), end_(static_cast<std::uint32_t>(items.size())) {}
+    List(const List *b, std::uint32_t from, std::uint32_t to) : base(b), begin_(from), end_(to) {}
+
+    std::size_t size() const { return end_ - begin_; }
+    const Value &operator[](std::size_t i) const { return base->items[begin_ + i]; }
+    const Value *begin() const { return base->items.data() + begin_; }
+    const Value *end() const { return base->items.data() + end_; }
+    List *slice(std::size_t from, std::size_t to) const {
+        return heap().make<List>(base, begin_ + static_cast<std::uint32_t>(from), begin_ + static_cast<std::uint32_t>(to));
+    }
+    bool same(const List &o) const { return this == &o || (base == o.base && begin_ == o.begin_ && end_ == o.end_); }
+    void trace(std::vector<GcObj *> &work) const override {
+        if (base != this) work.push_back(const_cast<List *>(base));
+        else
+            for (const auto &v : items) trace_value(v, work);
+    }
+};
 
 using Fields = std::vector<std::pair<std::string, Value>>;   // in key order
 
@@ -124,7 +257,7 @@ void set_field(Fields &fields, const std::string &key, const Value &v) {
     fields.emplace_back(key, v);
 }
 
-struct Obj {
+struct Obj : GcObj, Pooled<Obj> {
     const Tag *tag = nullptr;
     Fields fields;
 
@@ -133,7 +266,17 @@ struct Obj {
             if (k == key) return &v;
         return nullptr;
     }
+    void trace(std::vector<GcObj *> &work) const override {
+        for (const auto &[k, v] : fields) trace_value(v, work);
+    }
 };
+
+Value Value::str(std::string text) { return Value(heap().make<Str>(std::move(text))); }
+Value Value::list(std::vector<Value> items) { return Value(heap().make<List>(std::move(items))); }
+const std::string *Value::string() const { return kind == StrK ? &s->text : nullptr; }
+
+// A string in the code: permanent, like the code
+Value permanent_str(std::string text) { return Value(heap().make_permanent<Str>(std::move(text))); }
 
 class VM;
 struct Clause;
@@ -146,25 +289,27 @@ struct Native {
 };
 
 // A function: a set of clauses, with the environment a literal closes over (null for top-level verbs)
-struct Fn {
+struct Fn : GcObj, Pooled<Fn> {
     std::string name;
-    std::shared_ptr<Clauses> clauses;
-    std::shared_ptr<Env> env;
+    std::shared_ptr<Clauses> owned;      // a top-level verb's own clauses
+    Clauses *clauses = nullptr;          // owned, or a literal's, which live in the compiled code
+    Env *env = nullptr;
     bool literal = false;                // a function literal binds rec
     std::optional<Native> native;        // the native clause, tried when no clause in Fun matches
     bool apply = false;                  // '.
+    void trace(std::vector<GcObj *> &work) const override;
 };
 
 struct NoMatch {};
 
 bool equal(const Value &a, const Value &b) {
-    if (a.v.index() != b.v.index()) return false;
+    if (a.kind != b.kind) return false;
     if (auto x = a.num()) return *x == *b.num();
     if (auto x = a.boolean()) return *x == *b.boolean();
     if (auto x = a.tagp()) return x == b.tagp();
     if (auto x = a.string()) return *x == *b.string();
     if (auto x = a.listp()) {
-        const ListRef &y = *b.listp();
+        const List &y = *b.listp();
         if (x->same(y)) return true;
         if (x->size() != y.size()) return false;
         for (std::size_t i = 0; i < x->size(); i++)
@@ -308,6 +453,11 @@ public:
         else extra_.push_back(std::move(b));
         count_++;
     }
+    template <typename F>
+    void for_each(F f) const {
+        for (std::size_t i = 0; i < std::min(count_, INLINE); i++) f(small_[i]);
+        for (const auto &b : extra_) f(b);
+    }
     const Binding *find(const std::string *name) const {
         for (std::size_t i = 0; i < std::min(count_, INLINE); i++)
             if (small_[i].name == name) return &small_[i];
@@ -322,53 +472,38 @@ private:
     std::size_t count_ = 0;
 };
 
-struct Env {
+struct Env : GcObj, Pooled<Env> {
     Vars vars;
-    std::shared_ptr<Env> parent;
+    Env *parent = nullptr;
+
+    Env() { listed = false; }
 
     const Binding *lookup(const std::string *name) const {
-        for (const Env *e = this; e; e = e->parent.get())
+        for (const Env *e = this; e; e = e->parent)
             if (const Binding *b = e->vars.find(name)) return b;
         return nullptr;
     }
+    void trace(std::vector<GcObj *> &work) const override {
+        vars.for_each([&](const Binding &b) { trace_value(b.value, work); });
+        if (parent) work.push_back(parent);
+    }
 };
+
+void Fn::trace(std::vector<GcObj *> &work) const {
+    if (env) work.push_back(env);
+}
+
+GcObj *Value::heap_object() const {
+    switch (kind) {
+        case StrK: return s;
+        case ListK: return l;
+        case ObjK: return o;
+        case FnK: return f;
+        default: return nullptr;
+    }
+}
 
 const std::string *const REC = intern("rec");
-
-// An allocator with a free list per type: an Env is made and dropped on every call, and malloc is slow there.
-// Freed blocks are kept for reuse, never returned.
-template <typename T>
-struct Pool {
-    using value_type = T;
-    Pool() = default;
-    template <typename U>
-    Pool(const Pool<U> &) {}
-
-    static void *&free_list() {
-        static void *head = nullptr;
-        return head;
-    }
-    T *allocate(std::size_t n) {
-        void *&head = free_list();
-        if (n == 1 && head) {
-            void *p = head;
-            head = *static_cast<void **>(p);
-            return static_cast<T *>(p);
-        }
-        return static_cast<T *>(::operator new(std::max(n * sizeof(T), sizeof(void *))));
-    }
-    void deallocate(T *p, std::size_t n) {
-        if (n != 1) {
-            ::operator delete(p);
-            return;
-        }
-        void *&head = free_list();
-        *reinterpret_cast<void **>(p) = head;
-        head = p;
-    }
-    template <typename U>
-    bool operator==(const Pool<U> &) const { return true; }
-};
 
 // ---------------------------------------------------------------------------
 // Patterns and instructions
@@ -409,7 +544,8 @@ struct Ins {
     std::string name;                                // Word, QName, Access, Field
     const std::string *sym = nullptr;                // Word, QName: the interned name
     std::shared_ptr<Clauses> clauses;    // Closure
-    mutable FnPtr global;                            // Word: the global verb, once looked up
+    mutable Fn *global = nullptr;                    // Word: the global verb, once looked up
+    mutable signed char captures = -1;               // Closure: whether it needs the Env, once worked out
 };
 
 struct Clause {
@@ -418,6 +554,7 @@ struct Clause {
     std::size_t arity = 0;
     std::vector<Pattern> patterns;
     int eq_count = 0;            // repeated names: each repetition is an equality, more specific
+    std::vector<const std::string *> bound;   // the names its patterns bind, interned
     std::vector<Ins> code;
     Pos at;
 };
@@ -432,6 +569,7 @@ struct ClauseIndex {
 };
 
 struct Clauses : std::vector<Clause> {
+    std::vector<const std::string *> free;        // a literal's: the names it uses and doesn't bind, rec aside
     mutable bool indexed = false;                 // the index was worked out (it may not be worth having)
     mutable std::optional<ClauseIndex> index;
 
@@ -445,10 +583,14 @@ struct Clauses : std::vector<Clause> {
     throw FunError(std::format("line {}, column {}: {}", n->line, n->col, message));
 }
 
-std::optional<Value> literal_value(const Node *n) {
+// Literals in the code are permanent; one made while running (a literal type being matched) is collectable
+std::optional<Value> literal_value(const Node *n, bool permanent = true) {
     switch (n->kind) {
         case NodeKind::Number: return Value(std::stod(n->text));
-        case NodeKind::String: return Value::str(n->text.substr(1, n->text.size() - 2));
+        case NodeKind::String: {
+            std::string text = n->text.substr(1, n->text.size() - 2);
+            return permanent ? permanent_str(std::move(text)) : Value::str(std::move(text));
+        }
         case NodeKind::Bool: return Value(n->text == "true");
         case NodeKind::Tag: return Value(tag(n->text));
         default: return std::nullopt;
@@ -560,9 +702,27 @@ Clause compile_clause(const std::vector<const Node *> &items, const std::vector<
         if (std::find(seen.begin(), seen.end(), n) != seen.end()) c.eq_count++;
         seen.push_back(n);
     }
+    for (const auto &n : seen) c.bound.push_back(intern(n));
     for (const auto &kid : body) compile_expr(kid.get(), c.code);
     c.at = {at->line, at->col};
     return c;
+}
+
+// The names a literal's clauses use and don't bind, nested literals included. rec is always the literal's own.
+std::vector<const std::string *> free_names(const Clauses &clauses) {
+    std::vector<const std::string *> out;
+    auto add = [&](const Clause &c, const std::string *name) {
+        if (name == REC || std::find(c.bound.begin(), c.bound.end(), name) != c.bound.end()) return;
+        if (std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+    };
+    for (const Clause &c : clauses) {
+        for (const Ins &i : c.code) {
+            if ((i.op == Op::Word || i.op == Op::QName) && i.sym) add(c, i.sym);
+            if (i.op == Op::Closure)
+                for (const std::string *name : i.clauses->free) add(c, name);
+        }
+    }
+    return out;
 }
 
 std::vector<const Node *> raw(const std::vector<NodePtr> &nodes) {
@@ -593,6 +753,7 @@ std::shared_ptr<Clauses> compile_function(const Node *n) {
         for (const auto &c : n->kids) clauses->push_back(compile_clause(raw(c->a->kids), c->b->kids, c.get()));
     }
     for (std::size_t i = 0; i < clauses->size(); i++) (*clauses)[i].index = i;
+    clauses->free = free_names(*clauses);
     return clauses;
 }
 
@@ -811,8 +972,7 @@ struct ObjType {
 struct Frame {
     const std::vector<Ins> *code;
     std::size_t ip;
-    std::shared_ptr<Env> env;
-    std::shared_ptr<Clauses> keep;   // keeps code alive
+    Env *env;
 };
 
 struct Builder {
@@ -824,9 +984,9 @@ struct Builder {
 class VM {
 public:
     VM() {
-        apply_fn_ = std::make_shared<Fn>();
+        apply_fn_ = heap().make_permanent<Fn>();
         apply_fn_->name = ".";
-        apply_fn_->clauses = std::make_shared<Clauses>();
+        apply_fn_->clauses = &no_clauses_;
         apply_fn_->apply = true;
     }
 
@@ -864,9 +1024,9 @@ public:
     }
 
 private:
-    std::unordered_map<std::string, FnPtr> globals_;
+    std::unordered_map<std::string, Fn *> globals_;
     std::unordered_map<std::string, const Node *> aliases_;
-    std::unordered_map<std::string, FnPtr> accessors_;
+    std::unordered_map<std::string, Fn *> accessors_;
     std::unordered_map<const Node *, ObjType> object_types_;
     std::vector<NodePtr> programs_;               // the trees: types and positions point into them
     std::vector<Value> stack_;
@@ -874,16 +1034,19 @@ private:
     std::vector<std::size_t> marks_;
     std::vector<Builder> builders_;
     std::vector<Frame> frames_;
-    FnPtr apply_fn_;
+    Fn *apply_fn_;
+    Clauses no_clauses_;
     Pos current_;
-    std::shared_ptr<Env> pending_;                // the Env the next clause tried binds into
+    Env *pending_ = nullptr;                      // the Env the next clause tried binds into
+    std::vector<std::pair<const Clause *, Env *>> others_;   // invoke's, kept to reuse its memory
 
-    FnPtr verb(const std::string &name) {
+    Fn *verb(const std::string &name) {
         auto &fn = globals_[name];
         if (!fn) {
-            fn = std::make_shared<Fn>();
+            fn = heap().make_permanent<Fn>();
             fn->name = name;
-            fn->clauses = std::make_shared<Clauses>();
+            fn->owned = std::make_shared<Clauses>();
+            fn->clauses = fn->owned.get();
         }
         return fn;
     }
@@ -910,7 +1073,7 @@ private:
         if (items.size() != 1) return;            // a head without a body: a promise
         const Node *item = items[0].get();
         if (!item->text.empty() && item->text[0] == '\'') {
-            FnPtr fn = verb(item->text.substr(1));
+            Fn *fn = verb(item->text.substr(1));
             if (!item->b) return;                 // 'f : type ; a promise
             switch (item->b->kind) {
                 case NodeKind::Func:
@@ -976,31 +1139,33 @@ private:
     std::string fn_name(const Fn &fn) const { return fn.name.empty() ? "the function" : fn.name; }
 
     // Calls fn on the stack: the most specific clause that matches runs; the native clause, if no other matches
-    void invoke(FnPtr fnp, Pos at) {
+    void invoke(Fn *fnp, Pos at) {
         if (fnp->apply) {
             Value f = pop(at);
-            FnPtr g = f.fn();
+            Fn *g = f.fn();
             if (!g) error(at, std::format(". needs a function on top, found {}", format(f, false)));
             return invoke(g, at);
         }
         const Fn &fn = *fnp;
         const std::size_t available = stack_.size() - floor_;
         const Clause *best = nullptr;
-        std::shared_ptr<Env> best_env;
-        std::vector<std::pair<const Clause *, std::shared_ptr<Env>>> others;
+        Env *best_env = nullptr;
+        auto &others = others_;      // the matching clauses, when more than one matches
+        others.clear();
         auto try_clause = [&](const Clause &c) {
             if (c.arity > available) return;
             // Bindings go straight into an Env, which becomes the frame's if this clause runs
-            if (!pending_) pending_ = std::allocate_shared<Env>(Pool<Env>{});
+            if (!pending_) pending_ = new Env;
             pending_->vars.clear();
             if (!match_clause(c, stack_.size() - c.arity, pending_->vars)) return;
             if (!best) {
                 best = &c;
-                best_env = std::move(pending_);
+                best_env = pending_;
             } else {
-                if (others.empty()) others.emplace_back(best, std::move(best_env));
-                others.emplace_back(&c, std::move(pending_));
+                if (others.empty()) others.emplace_back(best, best_env);
+                others.emplace_back(&c, pending_);
             }
+            pending_ = nullptr;
         };
         if (const auto *some = candidates(*fn.clauses, available)) {
             for (const Clause *c : *some) try_clause(*c);
@@ -1017,22 +1182,27 @@ private:
             }
         }
         if (!others.empty()) {
-            std::vector<std::size_t> winners;
+            std::size_t winners = 0, winner = 0;
             for (std::size_t m = 0; m < others.size(); m++) {
                 bool wins = true;
                 for (std::size_t o = 0; o < others.size() && wins; o++)
                     if (o != m && cmp_clause(*others[m].first, *others[o].first) != 1) wins = false;
-                if (wins) winners.push_back(m);
+                if (wins) {
+                    winners++;
+                    winner = m;
+                }
             }
-            if (winners.size() != 1) {
+            if (winners != 1) {
                 std::string where;
                 for (std::size_t m = 0; m < others.size(); m++)
                     where += (m ? ", line " : "line ") + std::to_string(others[m].first->at.line);
                 error(at, std::format("{} is ambiguous for {}: the clauses at {} all match", fn_name(fn),
                                       describe_top(max_arity), where));
             }
-            best = others[winners[0]].first;
-            best_env = std::move(others[winners[0]].second);
+            best = others[winner].first;
+            best_env = others[winner].second;
+            for (std::size_t m = 0; m < others.size(); m++)
+                if (m != winner) release(others[m].second);
         }
         if (!best) {
             if (fn.native && fn.native->arity <= available) return call_native(fn, at);
@@ -1043,12 +1213,22 @@ private:
             error(at, std::format("no clause of {} matches {}", fn_name(fn), describe_top(max_arity)));
         }
         stack_.resize(stack_.size() - best->arity);
-        std::shared_ptr<Env> env = std::move(best_env);
+        Env *env = best_env;
         env->parent = fn.env;
         if (fn.literal) env->vars.push(Binding{REC, Value(fnp), true});
         // A tail call: the caller has nothing left to do, so its frame goes
-        if (!frames_.empty() && frames_.back().ip >= frames_.back().code->size()) frames_.pop_back();
-        frames_.push_back(Frame{&best->code, 0, std::move(env), fn.clauses});
+        if (!frames_.empty() && frames_.back().ip >= frames_.back().code->size()) pop_frame();
+        frames_.push_back(Frame{&best->code, 0, env});
+    }
+
+    // An Env no closure captured has nothing left that can reach it
+    static void release(Env *env) {
+        if (env && !env->listed) delete env;
+    }
+
+    void pop_frame() {
+        release(frames_.back().env);
+        frames_.pop_back();
     }
 
     // The clauses worth trying, or null for all of them. With an index: those whose literal at the indexed input
@@ -1142,7 +1322,7 @@ private:
             case Sub::Alias:
                 return bind(s.alias, false, v, b);
             case Sub::List: {
-                const ListRef *l = v.listp();
+                const List *l = v.listp();
                 if (!l) return false;
                 std::size_t fixed = s.before.size() + s.after.size();
                 if (s.has_rest ? l->size() < fixed : l->size() != fixed) return false;
@@ -1166,13 +1346,13 @@ private:
                 }
                 if (!s.has_rest) return o->fields.size() == s.fields.size();
                 if (!s.rest.bind) return true;
-                auto rest = std::make_shared<Obj>();
+                Obj *rest = heap().make<Obj>();
                 rest->tag = s.tag ? nullptr : o->tag;
                 for (const auto &[k, x] : o->fields) {
                     bool named = std::any_of(s.fields.begin(), s.fields.end(), [&](const auto &f) { return f.first == k; });
                     if (!named) rest->fields.emplace_back(k, x);
                 }
-                return bind(s.rest.bind, false, Value(ObjPtr(rest)), b);
+                return bind(s.rest.bind, false, Value(rest), b);
             }
         }
         return false;
@@ -1203,11 +1383,11 @@ private:
                 return true;                           // a type variable: it only exists before running
             }
             case NodeKind::TLiteral:
-                return equal(*literal_value(t->a.get()), v);
+                return equal(*literal_value(t->a.get(), false), v);
             case NodeKind::TUnion:
                 return std::any_of(t->kids.begin(), t->kids.end(), [&](const NodePtr &k) { return match_type(k.get(), v, depth); });
             case NodeKind::TList: {
-                const ListRef *l = v.listp();
+                const List *l = v.listp();
                 if (!l) return false;
                 const auto &kids = t->kids;
                 auto r = std::find_if(kids.begin(), kids.end(), [](const NodePtr &k) { return k->kind == NodeKind::Repeat; });
@@ -1244,12 +1424,12 @@ private:
         }
     }
 
-    FnPtr accessor(const std::string &key) {
+    Fn *accessor(const std::string &key) {
         auto &fn = accessors_[key];
         if (!fn) {
-            fn = std::make_shared<Fn>();
+            fn = heap().make_permanent<Fn>();
             fn->name = "." + key;
-            fn->clauses = std::make_shared<Clauses>();
+            fn->clauses = &no_clauses_;
             fn->native = Native{1, [key](const Value *a, VM &vm) -> std::optional<Value> {
                                     return {vm.field(a[0], key, vm.current())};
                                 }};
@@ -1257,11 +1437,27 @@ private:
         return fn;
     }
 
+    // The roots: the stack, the frames' environments, the builders and the Env being bound into.
+    // Top-level verbs, accessors and literals are permanent, so they aren't roots.
+    void collect() {
+        std::vector<GcObj *> work;
+        for (const auto &v : stack_) trace_value(v, work);
+        for (const auto &f : frames_)
+            if (f.env) work.push_back(f.env);
+        for (const auto &b : builders_) {
+            for (const auto &[k, v] : b.spread) trace_value(v, work);
+            for (const auto &[k, v] : b.fields) trace_value(v, work);
+        }
+        if (pending_) work.push_back(pending_);
+        heap().collect(work);
+    }
+
     void execute() {
         while (!frames_.empty()) {
+            if (heap().should_collect()) collect();     // between instructions: every live value is in a root
             Frame &f = frames_.back();
             if (f.ip >= f.code->size()) {
-                frames_.pop_back();
+                pop_frame();
                 continue;
             }
             const Ins &i = (*f.code)[f.ip++];
@@ -1305,7 +1501,7 @@ private:
                 }
                 case Op::Apply: {
                     Value v = pop(i.at);
-                    FnPtr fn = v.fn();
+                    Fn *fn = v.fn();
                     if (!fn) error(i.at, std::format(". needs a function on top, found {}", format(v, false)));
                     invoke(fn, i.at);
                     break;
@@ -1317,7 +1513,7 @@ private:
                 }
                 case Op::Spread: {
                     Value v = pop(i.at);
-                    if (const ListRef *l = v.listp()) {
+                    if (const List *l = v.listp()) {
                         for (const auto &x : *l) stack_.push_back(x);
                     } else if (v.obj()) {
                         error(i.at, "an object can only be spread in an object builder");
@@ -1331,7 +1527,7 @@ private:
                     floor_ = stack_.size();
                     break;
                 case Op::List: {
-                    List items(std::make_move_iterator(stack_.begin() + static_cast<std::ptrdiff_t>(floor_)),
+                    std::vector<Value> items(std::make_move_iterator(stack_.begin() + static_cast<std::ptrdiff_t>(floor_)),
                                std::make_move_iterator(stack_.end()));
                     stack_.resize(floor_);
                     floor_ = marks_.back();
@@ -1374,19 +1570,29 @@ private:
                 case Op::ObjEnd: {
                     Builder b = std::move(builders_.back());
                     builders_.pop_back();
-                    auto o = std::make_shared<Obj>();
+                    Obj *o = heap().make<Obj>();
                     o->tag = b.tag ? b.tag : b.spread_tag;
                     o->fields = std::move(b.spread);
                     for (const auto &[k, x] : b.fields) set_field(o->fields, k, x);
                     floor_ = marks_.back();
                     marks_.pop_back();
-                    stack_.push_back(Value(ObjPtr(o)));
+                    stack_.push_back(Value(o));
                     break;
                 }
                 case Op::Closure: {
-                    auto fn = std::make_shared<Fn>();
-                    fn->clauses = i.clauses;
-                    fn->env = f.env;
+                    Fn *fn = heap().make<Fn>();
+                    fn->clauses = i.clauses.get();
+                    // A literal that uses none of the names bound around it needs no Env, and leaves it uncaptured.
+                    // The Envs around an instruction always bind the same names, so the answer is worked out once.
+                    if (i.captures < 0) {
+                        i.captures = 0;
+                        for (const std::string *name : i.clauses->free)
+                            if (f.env && f.env->lookup(name)) i.captures = 1;
+                    }
+                    if (i.captures) {
+                        fn->env = f.env;
+                        if (f.env && !f.env->listed) heap().adopt(f.env);    // captured: the heap owns it now
+                    }
                     fn->literal = true;
                     stack_.push_back(Value(fn));
                     break;
@@ -1422,7 +1628,7 @@ const std::unordered_map<std::string, Impl> &natives() {
         {"core.ne", [](const Value *a, VM &) -> std::optional<Value> { return {Value(!equal(a[0], a[1]))}; }},
         {"core.toString", [](const Value *a, VM &) -> std::optional<Value> { return {Value::str(format(a[0]))}; }},
         {"core.nth", [](const Value *a, VM &) -> std::optional<Value> {
-             const ListRef *l = a[0].listp();
+             const List *l = a[0].listp();
              const double *i = a[1].num();
              if (!l || !i) throw NoMatch{};
              if (*i >= 0 && *i < static_cast<double>(l->size()) && *i == std::floor(*i))
@@ -1430,10 +1636,10 @@ const std::unordered_map<std::string, Impl> &natives() {
              return Value(tag("#outside"));
          }},
         {"core.setAt", [](const Value *a, VM &) -> std::optional<Value> {
-             const ListRef *l = a[0].listp();
+             const List *l = a[0].listp();
              const double *i = a[1].num();
              if (!l || !i || *i < 0 || *i >= static_cast<double>(l->size()) || *i != std::floor(*i)) throw NoMatch{};
-             List copy(l->begin(), l->end());
+             std::vector<Value> copy(l->begin(), l->end());
              copy[static_cast<std::size_t>(*i)] = a[2];
              return Value::list(std::move(copy));
          }},
