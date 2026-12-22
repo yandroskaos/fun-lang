@@ -3,7 +3,8 @@
 
 #include <stdio.h>
 
-typedef enum {
+enum NodeKind
+{
     // Top level
     N_PROGRAM,      // kids: clauses and declarations
     N_CLAUSE,       // head => body ;      a: head (N_SEQ of items), b: body (N_SEQ)
@@ -46,23 +47,29 @@ typedef enum {
     N_TGROUP,       // <u t>               kids: types
     N_TUNION,       // t | u               kids: types
     N_TLITERAL      // a literal used as a type: #red, 0, "x"   a: the literal
-} NodeKind;
+};
+typedef enum NodeKind NodeKind;
 
-typedef struct Node {
+struct Node
+{
     NodeKind kind;
-    char *text;
-    int line, col;
-    struct Node *a, *b;
-    struct Node **kids;
-    int count, cap;
-    struct Node *params;   // N_ITEM: generic parameters, as in tree<t>:type
-} Node;
+    char* text;
+    int line;
+    int col;
+    struct Node* a;
+    struct Node* b;
+    struct Node** kids;
+    int count;
+    int cap;
+    struct Node* params;   // N_ITEM: generic parameters, as in tree<t>:type
+};
+typedef struct Node Node;
 
-Node *node_new(NodeKind kind, int line, int col);
-Node *node_text(NodeKind kind, const char *start, int len, int line, int col);
-void node_add(Node *parent, Node *kid);
+Node* node_new(NodeKind kind, int line, int col);
+Node* node_text(NodeKind kind, char const* start, int len, int line, int col);
+void node_add(Node* parent, Node* kid);
 
 // Prints a node as an S-expression, on one line
-void node_print(FILE *out, const Node *node);
+void node_print(FILE* out, Node const* node);
 
 #endif
