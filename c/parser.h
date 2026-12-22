@@ -4,6 +4,6 @@
 #include "ast.h"
 
 // Parses a whole program. On a syntax error, prints "line L, column C: Syntax error: ..." and returns NULL.
-Node* parse_program(char const* src);
+Node* parse_program(char const* source);
 
 #endif

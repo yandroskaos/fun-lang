@@ -9,8 +9,8 @@ QualifierAlignment: Right          # char const* c
 AllowShortEnumsOnASingleLine: false
 AllowShortFunctionsOnASingleLine: None
 AllowShortBlocksOnASingleLine: Never
-AllowShortIfStatementsOnASingleLine: AllIfsAndElse
-AllowShortLoopsOnASingleLine: true
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
 AllowShortCaseLabelsOnASingleLine: true
 IndentCaseLabels: true
 AlignTrailingComments:
@@ -26,3 +26,4 @@ MaxEmptyLinesToKeep: 2
 KeepEmptyLines:
   AtStartOfFile: true
   AtStartOfBlock: false
+TypenameMacros: [VECTOR]           # VECTOR(T) is a type: "VECTOR(Field) fields;" stays on one line

@@ -6,47 +6,47 @@
 enum NodeKind
 {
     // Top level
-    N_PROGRAM,      // kids: clauses and declarations
-    N_CLAUSE,       // head => body ;      a: head (N_SEQ of items), b: body (N_SEQ)
-    N_DECL,         // head ;              a: head (N_SEQ of items): a signature, a type, an alias, native code
+    NODE_PROGRAM,      // children: clauses and declarations
+    NODE_CLAUSE,       // head => body ;      first: head (NODE_SEQUENCE of items), second: body (NODE_SEQUENCE)
+    NODE_DECLARATION,         // head ;              first: head (NODE_SEQUENCE of items): a signature, a type, an alias, native code
 
-    N_SEQ,          // kids: a sequence (items, expressions or types)
+    NODE_SEQUENCE,          // children: a sequence (items, expressions or types)
 
     // Patterns (heads)
-    N_ITEM,         // name:type=value     text: the name (or NULL); a: type; b: value; params: generic parameters
-    N_REPEAT,       // p...                a: the repeated pattern (or type)
+    NODE_ITEM,         // name:type=value     text: the name (or NULL); first: type; second: value; parameters: generic parameters
+    NODE_REPEAT,       // p...                first: the repeated pattern (or type)
 
     // Literals and words, in patterns and bodies
-    N_NAME,         // a name or an operator: in a body, a variable or a call
-    N_QNAME,        // 'name: a function, operator or accessor as a value
-    N_ACCESS,       // .x: reads the field x of the object on top
-    N_TAG,          // #name
-    N_NUMBER,
-    N_STRING,
-    N_BOOL,
-    N_ANY,          // _
+    NODE_NAME,         // a name or an operator: in a body, a variable or a call
+    NODE_QUOTED_NAME,        // 'name: a function, operator or accessor as a value
+    NODE_ACCESS,       // .x: reads the field x of the object on top
+    NODE_TAG,          // #name
+    NODE_NUMBER,
+    NODE_STRING,
+    NODE_BOOLEAN,
+    NODE_ANY,          // _
 
     // Structures: patterns in heads, builders in bodies
-    N_LIST,         // kids: items (patterns) or expressions (builder)
-    N_OBJECT,       // kids: items (patterns) or fields and expressions (builder)
-    N_FIELD,        // key= code, in an object builder: text: the key; kids: the code
+    NODE_LIST,         // children: items (patterns) or expressions (builder)
+    NODE_OBJECT,       // children: items (patterns) or fields and expressions (builder)
+    NODE_FIELD,        // key= code, in an object builder: text: the key; children: the code
 
     // Bodies
-    N_SPREAD,       // ... in a body; in an object builder, name... spreads an object: a: the name
-    N_FUNC,         // {...} with clauses: kids: N_FCLAUSE
-    N_FCLAUSE,      // patterns => body    a: patterns (N_SEQ); b: body (N_SEQ)
-    N_BLOCK,        // {...} without =>: code with no inputs; kids: the code
-    N_TYPED,        // :type=value in a body (a typed anonymous literal): a: type; b: value
-    N_BIND,         // -> p  or  -> <p q>: binds values from the stack, until the end of the body or bracket; kids: items
+    NODE_SPREAD,       // ... in a body; in an object builder, name... spreads an object: first: the name
+    NODE_FUNCTION,         // {...} with clauses: children: NODE_FUNCTION_CLAUSE
+    NODE_FUNCTION_CLAUSE,      // patterns => body    first: patterns (NODE_SEQUENCE); second: body (NODE_SEQUENCE)
+    NODE_BLOCK,        // {...} without =>: code with no inputs; children: the code
+    NODE_TYPED,        // :type=value in a body (a typed anonymous literal): first: type; second: value
+    NODE_BIND,         // -> p  or  -> <p q>: binds values from the stack, until the end of the body or bracket; children: items
 
     // Types
-    N_TNAME,        // number, a, tree<t>  text: the name; kids: type arguments
-    N_TLIST,        // [t...], [t u]       kids: types (N_REPEAT for t...)
-    N_TOBJECT,      // (k:t ...)           kids: items
-    N_TFUNC,        // {ins => outs}       a: inputs (N_SEQ); b: outputs (N_SEQ)
-    N_TGROUP,       // <u t>               kids: types
-    N_TUNION,       // t | u               kids: types
-    N_TLITERAL      // a literal used as a type: #red, 0, "x"   a: the literal
+    NODE_TYPE_NAME,        // number, a, tree<t>  text: the name; children: type arguments
+    NODE_TYPE_LIST,        // [t...], [t u]       children: types (NODE_REPEAT for t...)
+    NODE_TYPE_OBJECT,      // (k:t ...)           children: items
+    NODE_TYPE_FUNCTION,        // {ins => outs}       first: inputs (NODE_SEQUENCE); second: outputs (NODE_SEQUENCE)
+    NODE_TYPE_GROUP,       // <u t>               children: types
+    NODE_TYPE_UNION,       // t | u               children: types
+    NODE_TYPE_LITERAL      // a literal used as a type: #red, 0, "x"   first: the literal
 };
 typedef enum NodeKind NodeKind;
 
@@ -55,19 +55,19 @@ struct Node
     NodeKind kind;
     char* text;
     int line;
-    int col;
-    struct Node* a;
-    struct Node* b;
-    struct Node** kids;
+    int column;
+    struct Node* first;
+    struct Node* second;
+    struct Node** children;
     int count;
-    int cap;
-    struct Node* params;   // N_ITEM: generic parameters, as in tree<t>:type
+    int capacity;
+    struct Node* parameters;   // NODE_ITEM: generic parameters, as in tree<t>:type
 };
 typedef struct Node Node;
 
-Node* node_new(NodeKind kind, int line, int col);
-Node* node_text(NodeKind kind, char const* start, int len, int line, int col);
-void node_add(Node* parent, Node* kid);
+Node* node_new(NodeKind kind, int line, int column);
+Node* node_text(NodeKind kind, char const* start, int length, int line, int column);
+void node_add(Node* parent, Node* child);
 
 // Prints a node as an S-expression, on one line
 void node_print(FILE* out, Node const* node);

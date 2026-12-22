@@ -9,16 +9,16 @@
 
 static char* read_file(char const* path)
 {
-    FILE* f = fopen(path, "rb");
-    if (!f)
+    FILE* file = fopen(path, "rb");
+    if (!file)
         return NULL;
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
+    fseek(file, 0, SEEK_END);
+    long size = ftell(file);
+    fseek(file, 0, SEEK_SET);
     char* text = malloc((size_t)size + 1);
-    size_t got = fread(text, 1, (size_t)size, f);
-    text[got] = 0;
-    fclose(f);
+    size_t read = fread(text, 1, (size_t)size, file);
+    text[read] = 0;
+    fclose(file);
     return text;
 }
 
@@ -31,13 +31,13 @@ int main(int argc, char** argv)
         fprintf(stderr, "usage: fun-parse [-q] file.fun\n");
         return 2;
     }
-    char* src = read_file(path);
-    if (!src)
+    char* source = read_file(path);
+    if (!source)
     {
         fprintf(stderr, "can't read %s\n", path);
         return 2;
     }
-    Node* program = parse_program(src);
+    Node* program = parse_program(source);
     if (!program)
         return 1;
     if (!quiet)

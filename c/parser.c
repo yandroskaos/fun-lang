@@ -17,10 +17,10 @@
 
 struct Parser
 {
-    Lexer lx;
-    Token la[2];      // lookahead
-    int count;        // tokens in la
-    jmp_buf fail;
+    Lexer lexer;
+    Token lookahead[2];      // lookahead
+    int count;        // tokens in lookahead
+    jmp_buf on_error;
 };
 typedef struct Parser Parser;
 
@@ -28,136 +28,139 @@ typedef struct Parser Parser;
 // Tokens
 // ---------------------------------------------------------------------------
 
-static Token peek_at(Parser* p, int i)
+static Token peek_at(Parser* parser, int i)
 {
-    while (p->count <= i)
-        p->la[p->count++] = lexer_next(&p->lx);
-    return p->la[i];
+    while (parser->count <= i)
+        parser->lookahead[parser->count++] = lexer_next(&parser->lexer);
+    return parser->lookahead[i];
 }
 
-static Token peek(Parser* p)
+static Token peek(Parser* parser)
 {
-    return peek_at(p, 0);
+    return peek_at(parser, 0);
 }
 
-static int at(Parser* p, TokKind kind)
+static int at(Parser* parser, TokenKind kind)
 {
-    return peek(p).kind == kind;
+    return peek(parser).kind == kind;
 }
 
-static Token advance(Parser* p)
+static Token advance(Parser* parser)
 {
-    Token t = peek(p);
-    p->la[0] = p->la[1];
-    p->count--;
-    return t;
+    Token token = peek(parser);
+    parser->lookahead[0] = parser->lookahead[1];
+    parser->count--;
+    return token;
 }
 
-static int text_is(Token t, char const* s)
+static int text_is(Token token, char const* text)
 {
-    return (int)strlen(s) == t.len && strncmp(t.start, s, (size_t)t.len) == 0;
+    return (int)strlen(text) == token.length && strncmp(token.start, text, (size_t)token.length) == 0;
 }
 
-static void error_at(Parser* p, Token t, char const* fmt, ...)
+static void error_at(Parser* parser, Token token, char const* format, ...)
 {
-    printf("line %d, column %d: Syntax error: ", t.line, t.col);
-    if (t.kind == T_ERROR)
+    printf("line %d, column %d: Syntax error: ", token.line, token.column);
+    if (token.kind == TOKEN_ERROR)
     {
-        printf("%s", t.error);
+        printf("%s", token.error);
     }
     else
     {
         va_list args;
-        va_start(args, fmt);
-        vprintf(fmt, args);
+        va_start(args, format);
+        vprintf(format, args);
         va_end(args);
-        if (t.kind == T_EOF)
+        if (token.kind == TOKEN_END_OF_FILE)
             printf(", found the end of the file");
         else
-            printf(", found '%.*s'", t.len, t.start);
+            printf(", found '%.*s'", token.length, token.start);
     }
     printf("\n");
-    longjmp(p->fail, 1);
+    longjmp(parser->on_error, 1);
 }
 
-static Token expect(Parser* p, TokKind kind)
+static Token expect(Parser* parser, TokenKind kind)
 {
-    if (!at(p, kind))
-        error_at(p, peek(p), "expected %s", tok_kind_name(kind));
-    return advance(p);
+    if (!at(parser, kind))
+        error_at(parser, peek(parser), "expected %s", token_kind_name(kind));
+    return advance(parser);
 }
 
 // In types: does the next token start with c ('<' or '>')?
-static int at_char(Parser* p, char c)
+static int at_char(Parser* parser, char character)
 {
-    Token t = peek(p);
-    return t.kind == T_SYM && t.start[0] == c;
+    Token token = peek(parser);
+    return token.kind == TOKEN_SYMBOL && token.start[0] == character;
 }
 
 // In types: take one '<' or '>' from the next token, splitting it if it is longer (">=>", ">>", "<>")
-static void expect_char(Parser* p, char c)
+static void expect_char(Parser* parser, char character)
 {
-    Token t = peek(p);
-    if (!(t.kind == T_SYM && t.start[0] == c))
-        error_at(p, t, "expected '%c'", c);
-    if (t.len == 1)
+    Token token = peek(parser);
+    if (!(token.kind == TOKEN_SYMBOL && token.start[0] == character))
+        error_at(parser, token, "expected '%c'", character);
+    if (token.length == 1)
     {
-        advance(p);
+        advance(parser);
         return;
     }
     // A symbol run never spans lines: restart the lexer one character in, and forget the lookahead
-    lexer_restart(&p->lx, t.start + 1, t.line, t.col + 1);
-    p->count = 0;
+    lexer_restart(&parser->lexer, token.start + 1, token.line, token.column + 1);
+    parser->count = 0;
 }
 
-static Node* token_node(NodeKind kind, Token t)
+static Node* token_node(NodeKind kind, Token token)
 {
-    return node_text(kind, t.start, t.len, t.line, t.col);
+    return node_text(kind, token.start, token.length, token.line, token.column);
 }
 
 // ---------------------------------------------------------------------------
 // Looking further, with a copy of the lexer
 // ---------------------------------------------------------------------------
 
-static Lexer lexer_at(Token t)
+static Lexer lexer_at(Token token)
 {
-    Lexer lx;
-    lexer_init(&lx, t.start);
-    lexer_restart(&lx, t.start, t.line, t.col);
-    return lx;
+    Lexer lexer;
+    lexer_init(&lexer, token.start);
+    lexer_restart(&lexer, token.start, token.line, token.column);
+    return lexer;
 }
 
 // After "{": is there a "=>" at this level before the "}" (or ";") that ends it?
-static int brace_has_arrow(Parser* p)
+static int brace_has_arrow(Parser* parser)
 {
-    Lexer lx = lexer_at(peek(p));
+    Lexer lexer = lexer_at(peek(parser));
     int depth = 0;
     for (;;)
     {
-        Token t = lexer_next(&lx);
-        switch (t.kind)
+        Token token = lexer_next(&lexer);
+        switch (token.kind)
         {
-            case T_LBRACK:
-            case T_LPAREN:
-            case T_LBRACE:
+            case TOKEN_LEFT_BRACKET:
+            case TOKEN_LEFT_PARENTHESIS:
+            case TOKEN_LEFT_BRACE:
                 depth++;
                 break;
-            case T_RBRACK:
-            case T_RPAREN:
+            case TOKEN_RIGHT_BRACKET:
+            case TOKEN_RIGHT_PARENTHESIS:
                 depth--;
                 break;
-            case T_RBRACE:
-                if (depth == 0) return 0;
+            case TOKEN_RIGHT_BRACE:
+                if (depth == 0)
+                    return 0;
                 depth--;
                 break;
-            case T_SEMI:
-                if (depth == 0) return 0;
+            case TOKEN_SEMICOLON:
+                if (depth == 0)
+                    return 0;
                 break;
-            case T_ARROW:
-                if (depth == 0) return 1;
+            case TOKEN_ARROW:
+                if (depth == 0)
+                    return 1;
                 break;
-            case T_EOF:
-            case T_ERROR:
+            case TOKEN_END_OF_FILE:
+            case TOKEN_ERROR:
                 return 0;
             default:
                 break;
@@ -166,49 +169,49 @@ static int brace_has_arrow(Parser* p)
 }
 
 // At a "<" after a name in a head: is it "<names> :" (generic parameters), rather than an operator named "<"?
-static int at_generic_params(Parser* p)
+static int at_generic_parameters(Parser* parser)
 {
-    Token lt = peek(p);
-    if (!(lt.kind == T_SYM && lt.start[0] == '<'))
+    Token opening = peek(parser);
+    if (!(opening.kind == TOKEN_SYMBOL && opening.start[0] == '<'))
         return 0;
-    Lexer lx = lexer_at(lt);
-    lexer_restart(&lx, lt.start + 1, lt.line, lt.col + 1);
-    Token t = lexer_next(&lx);
-    if (t.kind != T_ID)
+    Lexer lexer = lexer_at(opening);
+    lexer_restart(&lexer, opening.start + 1, opening.line, opening.column + 1);
+    Token token = lexer_next(&lexer);
+    if (token.kind != TOKEN_IDENTIFIER)
         return 0;
-    while (t.kind == T_ID)
-        t = lexer_next(&lx);
-    if (!(t.kind == T_SYM && t.start[0] == '>'))
+    while (token.kind == TOKEN_IDENTIFIER)
+        token = lexer_next(&lexer);
+    if (!(token.kind == TOKEN_SYMBOL && token.start[0] == '>'))
         return 0;
-    lexer_restart(&lx, t.start + 1, t.line, t.col + 1);
-    return lexer_next(&lx).kind == T_COLON;
+    lexer_restart(&lexer, token.start + 1, token.line, token.column + 1);
+    return lexer_next(&lexer).kind == TOKEN_COLON;
 }
 
 // ---------------------------------------------------------------------------
 // Grammar
 // ---------------------------------------------------------------------------
 
-static Node* parse_item(Parser* p, int allow_repeat);
-static Node* parse_value(Parser* p);
-static Node* parse_type(Parser* p);
-static Node* parse_expr(Parser* p);
-static Node* parse_function(Parser* p, Token open);
+static Node* parse_item(Parser* parser, int allow_repeat);
+static Node* parse_value(Parser* parser);
+static Node* parse_type(Parser* parser);
+static Node* parse_expression(Parser* parser);
+static Node* parse_function(Parser* parser, Token open);
 
 // Literals shared by patterns, values, types and bodies; NULL if the token isn't one
-static Node* parse_literal(Parser* p)
+static Node* parse_literal(Parser* parser)
 {
-    Token t = peek(p);
-    switch (t.kind)
+    Token token = peek(parser);
+    switch (token.kind)
     {
-        case T_NUMBER: advance(p); return token_node(N_NUMBER, t);
-        case T_STRING: advance(p); return token_node(N_STRING, t);
-        case T_TAG: advance(p); return token_node(N_TAG, t);
-        case T_QNAME: advance(p); return token_node(N_QNAME, t);
-        case T_ID:
-            if (text_is(t, "true") || text_is(t, "false"))
+        case TOKEN_NUMBER: advance(parser); return token_node(NODE_NUMBER, token);
+        case TOKEN_STRING: advance(parser); return token_node(NODE_STRING, token);
+        case TOKEN_TAG: advance(parser); return token_node(NODE_TAG, token);
+        case TOKEN_QUOTED_NAME: advance(parser); return token_node(NODE_QUOTED_NAME, token);
+        case TOKEN_IDENTIFIER:
+            if (text_is(token, "true") || text_is(token, "false"))
             {
-                advance(p);
-                return token_node(N_BOOL, t);
+                advance(parser);
+                return token_node(NODE_BOOLEAN, token);
             }
             return NULL;
         default:
@@ -218,112 +221,112 @@ static Node* parse_literal(Parser* p)
 
 // --- Patterns: [items] and (items) -----------------------------------------
 
-static Node* parse_structure_pattern(Parser* p, NodeKind kind, TokKind close)
+static Node* parse_structure_pattern(Parser* parser, NodeKind kind, TokenKind close)
 {
-    Token open = advance(p);
-    Node* n = node_new(kind, open.line, open.col);
-    while (!at(p, close))
-        node_add(n, parse_item(p, 1));
-    advance(p);
-    return n;
+    Token open = advance(parser);
+    Node* node = node_new(kind, open.line, open.column);
+    while (!at(parser, close))
+        node_add(node, parse_item(parser, 1));
+    advance(parser);
+    return node;
 }
 
 // The value of an item, after "=" (or a bare literal or structure)
-static Node* parse_value(Parser* p)
+static Node* parse_value(Parser* parser)
 {
-    Token t = peek(p);
-    Node* lit = parse_literal(p);
-    if (lit)
-        return lit;
-    switch (t.kind)
+    Token token = peek(parser);
+    Node* literal = parse_literal(parser);
+    if (literal)
+        return literal;
+    switch (token.kind)
     {
-        case T_ID: advance(p); return token_node(N_NAME, t);    // {x=p}: renames
-        case T_UNDERSCORE: advance(p); return node_new(N_ANY, t.line, t.col);
-        case T_LBRACK: return parse_structure_pattern(p, N_LIST, T_RBRACK);
-        case T_LPAREN: return parse_structure_pattern(p, N_OBJECT, T_RPAREN);
-        case T_LBRACE: advance(p); return parse_function(p, t);
-        default: error_at(p, t, "expected a value"); return NULL;
+        case TOKEN_IDENTIFIER: advance(parser); return token_node(NODE_NAME, token);    // {x=p}: renames
+        case TOKEN_UNDERSCORE: advance(parser); return node_new(NODE_ANY, token.line, token.column);
+        case TOKEN_LEFT_BRACKET: return parse_structure_pattern(parser, NODE_LIST, TOKEN_RIGHT_BRACKET);
+        case TOKEN_LEFT_PARENTHESIS: return parse_structure_pattern(parser, NODE_OBJECT, TOKEN_RIGHT_PARENTHESIS);
+        case TOKEN_LEFT_BRACE: advance(parser); return parse_function(parser, token);
+        default: error_at(parser, token, "expected a value"); return NULL;
     }
 }
 
 static int is_type_name(Node* type, char const* name)
 {
-    return type && type->kind == N_TNAME && type->count == 0 && strcmp(type->text, name) == 0;
+    return type && type->kind == NODE_TYPE_NAME && type->count == 0 && strcmp(type->text, name) == 0;
 }
 
 // name:type=value, every part optional; "p..." when allowed (inside lists and objects)
-static Node* parse_item(Parser* p, int allow_repeat)
+static Node* parse_item(Parser* parser, int allow_repeat)
 {
-    Token t = peek(p);
-    Node* item = node_new(N_ITEM, t.line, t.col);
+    Token token = peek(parser);
+    Node* item = node_new(NODE_ITEM, token.line, token.column);
 
-    switch (t.kind)
+    switch (token.kind)
     {
-        case T_ID:
-            if (text_is(t, "true") || text_is(t, "false"))
+        case TOKEN_IDENTIFIER:
+            if (text_is(token, "true") || text_is(token, "false"))
             {
-                item->b = parse_literal(p);
+                item->second = parse_literal(parser);
                 break;
             }
-            advance(p);
-            item->text = token_node(N_NAME, t)->text;
+            advance(parser);
+            item->text = token_node(NODE_NAME, token)->text;
             // tree<t>:type = ... : generic parameters
-            if (at_generic_params(p))
+            if (at_generic_parameters(parser))
             {
-                item->params = node_new(N_SEQ, t.line, t.col);
-                expect_char(p, '<');
-                while (!at_char(p, '>'))
-                    node_add(item->params, token_node(N_TNAME, expect(p, T_ID)));
-                expect_char(p, '>');
+                item->parameters = node_new(NODE_SEQUENCE, token.line, token.column);
+                expect_char(parser, '<');
+                while (!at_char(parser, '>'))
+                    node_add(item->parameters, token_node(NODE_TYPE_NAME, expect(parser, TOKEN_IDENTIFIER)));
+                expect_char(parser, '>');
             }
             break;
-        case T_QNAME:       // 'fact : type = value
-        case T_SYM:         // an operator as the name of a definition: (#vec ...) (#vec ...) + => ...
-            advance(p);
-            item->text = token_node(N_NAME, t)->text;
+        case TOKEN_QUOTED_NAME:       // 'fact : type = value
+        case TOKEN_SYMBOL:         // an operator as the name of a definition: (#vec ...) (#vec ...) + => ...
+            advance(parser);
+            item->text = token_node(NODE_NAME, token)->text;
             break;
-        case T_UNDERSCORE:
-            advance(p);
+        case TOKEN_UNDERSCORE:
+            advance(parser);
             item->text = "_";
             break;
-        case T_COLON:
-        case T_EQ:
+        case TOKEN_COLON:
+        case TOKEN_EQUALS:
             break;
-        case T_NUMBER:
-        case T_STRING:
-        case T_TAG:
-        case T_LBRACK:
-        case T_LPAREN:
-        case T_LBRACE:
-            item->b = parse_value(p);
+        case TOKEN_NUMBER:
+        case TOKEN_STRING:
+        case TOKEN_TAG:
+        case TOKEN_LEFT_BRACKET:
+        case TOKEN_LEFT_PARENTHESIS:
+        case TOKEN_LEFT_BRACE:
+            item->second = parse_value(parser);
             break;
         default:
-            error_at(p, t, "expected a pattern");
+            error_at(parser, token, "expected a pattern");
     }
 
     // A bare literal or structure is the value already: no type or value after it
-    if (!item->b)
+    if (!item->second)
     {
-        if (at(p, T_COLON))
+        if (at(parser, TOKEN_COLON))
         {
-            advance(p);
-            item->a = parse_type(p);
+            advance(parser);
+            item->first = parse_type(parser);
         }
-        if (at(p, T_EQ))
+        if (at(parser, TOKEN_EQUALS))
         {
-            advance(p);
+            advance(parser);
             // An alias (name:type = T) has a type as its value
-            item->b = is_type_name(item->a, "type") ? parse_type(p) : parse_value(p);
+            item->second = is_type_name(item->first, "type") ? parse_type(parser) : parse_value(parser);
         }
-        if (!item->text && !item->a && !item->b)
-            error_at(p, peek(p), "expected a name, a type or a value");
+        if (!item->text && !item->first && !item->second)
+            error_at(parser, peek(parser), "expected a name, a type or a value");
     }
 
-    if (allow_repeat && at(p, T_ELLIPSIS))
+    if (allow_repeat && at(parser, TOKEN_ELLIPSIS))
     {
-        Token dots = advance(p);
-        Node* repeat = node_new(N_REPEAT, dots.line, dots.col);
-        repeat->a = item;
+        Token dots = advance(parser);
+        Node* repeat = node_new(NODE_REPEAT, dots.line, dots.column);
+        repeat->first = item;
         return repeat;
     }
     return item;
@@ -331,264 +334,266 @@ static Node* parse_item(Parser* p, int allow_repeat)
 
 // --- Types ------------------------------------------------------------------
 
-static Node* parse_type_seq_until(Parser* p, TokKind close_kind, char close_char)
+static Node* parse_type_sequence_until(Parser* parser, TokenKind close_kind, char close_char)
 {
-    Token t = peek(p);
-    Node* seq = node_new(N_SEQ, t.line, t.col);
+    Token token = peek(parser);
+    Node* sequence = node_new(NODE_SEQUENCE, token.line, token.column);
     for (;;)
     {
-        if (close_char ? at_char(p, close_char) : at(p, close_kind))
-            return seq;
-        node_add(seq, parse_type(p));
+        if (close_char ? at_char(parser, close_char) : at(parser, close_kind))
+            return sequence;
+        node_add(sequence, parse_type(parser));
     }
 }
 
-static Node* parse_type_primary(Parser* p)
+static Node* parse_type_primary(Parser* parser)
 {
-    Token t = peek(p);
-    Node* lit = parse_literal(p);
-    if (lit)
+    Token token = peek(parser);
+    Node* literal = parse_literal(parser);
+    if (literal)
     {
-        Node* n = node_new(N_TLITERAL, t.line, t.col);
-        n->a = lit;
-        return n;
+        Node* node = node_new(NODE_TYPE_LITERAL, token.line, token.column);
+        node->first = literal;
+        return node;
     }
-    switch (t.kind)
+    switch (token.kind)
     {
-        case T_ID:
+        case TOKEN_IDENTIFIER:
         {
-            advance(p);
-            Node* n = token_node(N_TNAME, t);
-            if (at_char(p, '<'))
+            advance(parser);
+            Node* node = token_node(NODE_TYPE_NAME, token);
+            if (at_char(parser, '<'))
             {      // tree<number>
-                expect_char(p, '<');
-                while (!at_char(p, '>'))
-                    node_add(n, parse_type(p));
-                expect_char(p, '>');
+                expect_char(parser, '<');
+                while (!at_char(parser, '>'))
+                    node_add(node, parse_type(parser));
+                expect_char(parser, '>');
             }
-            return n;
+            return node;
         }
-        case T_UNDERSCORE:
-            advance(p);
-            return token_node(N_TNAME, t);
-        case T_LBRACK:
+        case TOKEN_UNDERSCORE:
+            advance(parser);
+            return token_node(NODE_TYPE_NAME, token);
+        case TOKEN_LEFT_BRACKET:
         {                // [number...], [t u], []
-            advance(p);
-            Node* n = node_new(N_TLIST, t.line, t.col);
-            while (!at(p, T_RBRACK))
+            advance(parser);
+            Node* node = node_new(NODE_TYPE_LIST, token.line, token.column);
+            while (!at(parser, TOKEN_RIGHT_BRACKET))
             {
-                Node* type = parse_type(p);
-                if (at(p, T_ELLIPSIS))
+                Node* type = parse_type(parser);
+                if (at(parser, TOKEN_ELLIPSIS))
                 {
-                    Token dots = advance(p);
-                    Node* repeat = node_new(N_REPEAT, dots.line, dots.col);
-                    repeat->a = type;
+                    Token dots = advance(parser);
+                    Node* repeat = node_new(NODE_REPEAT, dots.line, dots.column);
+                    repeat->first = type;
                     type = repeat;
                 }
-                node_add(n, type);
+                node_add(node, type);
             }
-            advance(p);
-            return n;
+            advance(parser);
+            return node;
         }
-        case T_LPAREN:
+        case TOKEN_LEFT_PARENTHESIS:
         {                // (x:number y:number), (#circle r:number)
-            Node* n = parse_structure_pattern(p, N_TOBJECT, T_RPAREN);
-            return n;
+            Node* node = parse_structure_pattern(parser, NODE_TYPE_OBJECT, TOKEN_RIGHT_PARENTHESIS);
+            return node;
         }
-        case T_LBRACE:
+        case TOKEN_LEFT_BRACE:
         {                // {number => number}
-            advance(p);
-            Node* n = node_new(N_TFUNC, t.line, t.col);
-            n->a = parse_type_seq_until(p, T_ARROW, 0);
-            expect(p, T_ARROW);
-            n->b = parse_type_seq_until(p, T_RBRACE, 0);
-            expect(p, T_RBRACE);
-            return n;
+            advance(parser);
+            Node* node = node_new(NODE_TYPE_FUNCTION, token.line, token.column);
+            node->first = parse_type_sequence_until(parser, TOKEN_ARROW, 0);
+            expect(parser, TOKEN_ARROW);
+            node->second = parse_type_sequence_until(parser, TOKEN_RIGHT_BRACE, 0);
+            expect(parser, TOKEN_RIGHT_BRACE);
+            return node;
         }
-        case T_SYM:
-            if (t.start[0] == '<')
+        case TOKEN_SYMBOL:
+            if (token.start[0] == '<')
             {    // <u t>, <>
-                expect_char(p, '<');
-                Node* n = node_new(N_TGROUP, t.line, t.col);
-                while (!at_char(p, '>'))
-                    node_add(n, parse_type(p));
-                expect_char(p, '>');
-                return n;
+                expect_char(parser, '<');
+                Node* node = node_new(NODE_TYPE_GROUP, token.line, token.column);
+                while (!at_char(parser, '>'))
+                    node_add(node, parse_type(parser));
+                expect_char(parser, '>');
+                return node;
             }
             break;
         default:
             break;
     }
-    error_at(p, t, "expected a type");
+    error_at(parser, token, "expected a type");
     return NULL;
 }
 
-static Node* parse_type(Parser* p)
+static Node* parse_type(Parser* parser)
 {
-    Node* first = parse_type_primary(p);
-    if (!at(p, T_BAR))
+    Node* first = parse_type_primary(parser);
+    if (!at(parser, TOKEN_BAR))
         return first;
-    Node* u = node_new(N_TUNION, first->line, first->col);
-    node_add(u, first);
-    while (at(p, T_BAR))
+    Node* union_node = node_new(NODE_TYPE_UNION, first->line, first->column);
+    node_add(union_node, first);
+    while (at(parser, TOKEN_BAR))
     {
-        advance(p);
-        node_add(u, parse_type_primary(p));
+        advance(parser);
+        node_add(union_node, parse_type_primary(parser));
     }
-    return u;
+    return union_node;
 }
 
 // --- Bodies -----------------------------------------------------------------
 
 // Code until ";" (or "}" too, inside a function literal)
-static Node* parse_body(Parser* p, int in_function)
+static Node* parse_body(Parser* parser, int in_function)
 {
-    Token t = peek(p);
-    Node* seq = node_new(N_SEQ, t.line, t.col);
-    while (!at(p, T_SEMI) && !(in_function && at(p, T_RBRACE)))
-        node_add(seq, parse_expr(p));
-    return seq;
+    Token token = peek(parser);
+    Node* sequence = node_new(NODE_SEQUENCE, token.line, token.column);
+    while (!at(parser, TOKEN_SEMICOLON) && !(in_function && at(parser, TOKEN_RIGHT_BRACE)))
+        node_add(sequence, parse_expression(parser));
+    return sequence;
 }
 
 // After "{": clauses (patterns => body ; ...) if there is a "=>", otherwise a block with no inputs
-static Node* parse_function(Parser* p, Token open)
+static Node* parse_function(Parser* parser, Token open)
 {
-    if (!brace_has_arrow(p))
+    if (!brace_has_arrow(parser))
     {
-        Node* block = node_new(N_BLOCK, open.line, open.col);
-        while (!at(p, T_RBRACE))
-            node_add(block, parse_expr(p));
-        advance(p);
+        Node* block = node_new(NODE_BLOCK, open.line, open.column);
+        while (!at(parser, TOKEN_RIGHT_BRACE))
+            node_add(block, parse_expression(parser));
+        advance(parser);
         return block;
     }
-    Node* fn = node_new(N_FUNC, open.line, open.col);
+    Node* fn = node_new(NODE_FUNCTION, open.line, open.column);
     for (;;)
     {
-        Token start = peek(p);
-        Node* clause = node_new(N_FCLAUSE, start.line, start.col);
-        clause->a = node_new(N_SEQ, start.line, start.col);
-        while (!at(p, T_ARROW))
+        Token start = peek(parser);
+        Node* clause = node_new(NODE_FUNCTION_CLAUSE, start.line, start.column);
+        clause->first = node_new(NODE_SEQUENCE, start.line, start.column);
+        while (!at(parser, TOKEN_ARROW))
         {
-            if (at(p, T_SEMI) || at(p, T_RBRACE))
-                error_at(p, peek(p), "every clause of a function with several clauses needs '=>'");
-            node_add(clause->a, parse_item(p, 0));
+            if (at(parser, TOKEN_SEMICOLON) || at(parser, TOKEN_RIGHT_BRACE))
+                error_at(parser, peek(parser), "every clause of a function with several clauses needs '=>'");
+            node_add(clause->first, parse_item(parser, 0));
         }
-        advance(p);
-        clause->b = parse_body(p, 1);
+        advance(parser);
+        clause->second = parse_body(parser, 1);
         node_add(fn, clause);
-        if (at(p, T_SEMI))
-            advance(p);
-        if (at(p, T_RBRACE))
+        if (at(parser, TOKEN_SEMICOLON))
+            advance(parser);
+        if (at(parser, TOKEN_RIGHT_BRACE))
             break;
     }
-    advance(p);
+    advance(parser);
     return fn;
 }
 
-static Node* parse_expr(Parser* p)
+static Node* parse_expression(Parser* parser)
 {
-    Token t = peek(p);
-    Node* lit = parse_literal(p);
-    if (lit)
-        return lit;
+    Token token = peek(parser);
+    Node* literal = parse_literal(parser);
+    if (literal)
+        return literal;
 
-    switch (t.kind)
+    switch (token.kind)
     {
-        case T_SYM:
-            if (text_is(t, "->"))
+        case TOKEN_SYMBOL:
+            if (text_is(token, "->"))
             {     // -> p  or  -> <p q ...>: patterns, binding values from the stack
-                advance(p);
-                Node* n = node_new(N_BIND, t.line, t.col);
-                if (at_char(p, '<'))
+                advance(parser);
+                Node* node = node_new(NODE_BIND, token.line, token.column);
+                if (at_char(parser, '<'))
                 {
-                    expect_char(p, '<');
-                    if (at_char(p, '>')) error_at(p, peek(p), "-> needs a pattern");
-                    while (!at_char(p, '>'))
+                    expect_char(parser, '<');
+                    if (at_char(parser, '>'))
+                        error_at(parser, peek(parser), "-> needs a pattern");
+                    while (!at_char(parser, '>'))
                     {
-                        if (at(p, T_SEMI) || at(p, T_EOF)) error_at(p, peek(p), "expected '>'");
-                        node_add(n, parse_item(p, 0));
+                        if (at(parser, TOKEN_SEMICOLON) || at(parser, TOKEN_END_OF_FILE))
+                            error_at(parser, peek(parser), "expected '>'");
+                        node_add(node, parse_item(parser, 0));
                     }
-                    expect_char(p, '>');
+                    expect_char(parser, '>');
                 }
                 else
                 {
-                    node_add(n, parse_item(p, 0));
+                    node_add(node, parse_item(parser, 0));
                 }
-                return n;
+                return node;
             }
-            advance(p);
-            return token_node(N_NAME, t);
-        case T_ID:
-            advance(p);
-            return token_node(N_NAME, t);
-        case T_DOT:
-            advance(p);
-            return token_node(N_NAME, t);
-        case T_ACCESS:
-            advance(p);
-            return token_node(N_ACCESS, t);
-        case T_ELLIPSIS:
-            advance(p);
-            return node_new(N_SPREAD, t.line, t.col);
-        case T_LBRACK:
+            advance(parser);
+            return token_node(NODE_NAME, token);
+        case TOKEN_IDENTIFIER:
+            advance(parser);
+            return token_node(NODE_NAME, token);
+        case TOKEN_DOT:
+            advance(parser);
+            return token_node(NODE_NAME, token);
+        case TOKEN_ACCESS:
+            advance(parser);
+            return token_node(NODE_ACCESS, token);
+        case TOKEN_ELLIPSIS:
+            advance(parser);
+            return node_new(NODE_SPREAD, token.line, token.column);
+        case TOKEN_LEFT_BRACKET:
         {                // list builder
-            advance(p);
-            Node* n = node_new(N_LIST, t.line, t.col);
-            while (!at(p, T_RBRACK))
-                node_add(n, parse_expr(p));
-            advance(p);
-            return n;
+            advance(parser);
+            Node* node = node_new(NODE_LIST, token.line, token.column);
+            while (!at(parser, TOKEN_RIGHT_BRACKET))
+                node_add(node, parse_expression(parser));
+            advance(parser);
+            return node;
         }
-        case T_LPAREN:
+        case TOKEN_LEFT_PARENTHESIS:
         {                // object builder: key= code, until the next key=, name... or ")"
-            advance(p);
-            Node* n = node_new(N_OBJECT, t.line, t.col);
+            advance(parser);
+            Node* node = node_new(NODE_OBJECT, token.line, token.column);
             Node* field = NULL;
-            while (!at(p, T_RPAREN))
+            while (!at(parser, TOKEN_RIGHT_PARENTHESIS))
             {
-                if (at(p, T_ID) && peek_at(p, 1).kind == T_EQ)
+                if (at(parser, TOKEN_IDENTIFIER) && peek_at(parser, 1).kind == TOKEN_EQUALS)
                 {
-                    Token key = advance(p);
-                    advance(p);
-                    field = token_node(N_FIELD, key);
-                    node_add(n, field);
+                    Token key = advance(parser);
+                    advance(parser);
+                    field = token_node(NODE_FIELD, key);
+                    node_add(node, field);
                 }
-                else if (at(p, T_ID) && peek_at(p, 1).kind == T_ELLIPSIS)
+                else if (at(parser, TOKEN_IDENTIFIER) && peek_at(parser, 1).kind == TOKEN_ELLIPSIS)
                 {
                     // name... spreads an object, anywhere, and ends the current field
-                    Token name = advance(p);
-                    Token dots = advance(p);
-                    Node* spread = node_new(N_SPREAD, dots.line, dots.col);
-                    spread->a = token_node(N_NAME, name);
-                    node_add(n, spread);
+                    Token name = advance(parser);
+                    Token dots = advance(parser);
+                    Node* spread = node_new(NODE_SPREAD, dots.line, dots.column);
+                    spread->first = token_node(NODE_NAME, name);
+                    node_add(node, spread);
                     field = NULL;
                 }
                 else if (field)
                 {
-                    node_add(field, parse_expr(p));
+                    node_add(field, parse_expression(parser));
                 }
                 else
                 {
-                    node_add(n, parse_expr(p));     // before any key: a tag
+                    node_add(node, parse_expression(parser));     // before any key: a tag
                 }
             }
-            advance(p);
-            return n;
+            advance(parser);
+            return node;
         }
-        case T_LBRACE:
-            advance(p);
-            return parse_function(p, t);
-        case T_COLON:
+        case TOKEN_LEFT_BRACE:
+            advance(parser);
+            return parse_function(parser, token);
+        case TOKEN_COLON:
         {                 // :type=value, a typed anonymous literal
-            advance(p);
-            Node* n = node_new(N_TYPED, t.line, t.col);
-            n->a = parse_type(p);
-            expect(p, T_EQ);
-            n->b = parse_value(p);
-            return n;
+            advance(parser);
+            Node* node = node_new(NODE_TYPED, token.line, token.column);
+            node->first = parse_type(parser);
+            expect(parser, TOKEN_EQUALS);
+            node->second = parse_value(parser);
+            return node;
         }
         default:
-            error_at(p, t, "expected code");
+            error_at(parser, token, "expected code");
             return NULL;
     }
 }
@@ -596,43 +601,43 @@ static Node* parse_expr(Parser* p)
 // --- Top level --------------------------------------------------------------
 
 // head => body ;   or   head ;
-static Node* parse_toplevel(Parser* p)
+static Node* parse_top_level(Parser* parser)
 {
-    Token start = peek(p);
-    Node* head = node_new(N_SEQ, start.line, start.col);
-    while (!at(p, T_ARROW) && !at(p, T_SEMI))
+    Token start = peek(parser);
+    Node* head = node_new(NODE_SEQUENCE, start.line, start.column);
+    while (!at(parser, TOKEN_ARROW) && !at(parser, TOKEN_SEMICOLON))
     {
-        if (at(p, T_EOF))
-            error_at(p, peek(p), "expected '=>' or ';'");
-        node_add(head, parse_item(p, 0));
+        if (at(parser, TOKEN_END_OF_FILE))
+            error_at(parser, peek(parser), "expected '=>' or ';'");
+        node_add(head, parse_item(parser, 0));
     }
     if (head->count == 0)
-        error_at(p, peek(p), "expected a definition");
+        error_at(parser, peek(parser), "expected a definition");
 
-    if (at(p, T_SEMI))
+    if (at(parser, TOKEN_SEMICOLON))
     {
-        advance(p);
-        Node* decl = node_new(N_DECL, start.line, start.col);
-        decl->a = head;
+        advance(parser);
+        Node* decl = node_new(NODE_DECLARATION, start.line, start.column);
+        decl->first = head;
         return decl;
     }
-    advance(p);
-    Node* clause = node_new(N_CLAUSE, start.line, start.col);
-    clause->a = head;
-    clause->b = parse_body(p, 0);
-    expect(p, T_SEMI);
+    advance(parser);
+    Node* clause = node_new(NODE_CLAUSE, start.line, start.column);
+    clause->first = head;
+    clause->second = parse_body(parser, 0);
+    expect(parser, TOKEN_SEMICOLON);
     return clause;
 }
 
-Node* parse_program(char const* src)
+Node* parse_program(char const* source)
 {
-    Parser p;
-    lexer_init(&p.lx, src);
-    p.count = 0;
-    if (setjmp(p.fail))
+    Parser parser;
+    lexer_init(&parser.lexer, source);
+    parser.count = 0;
+    if (setjmp(parser.on_error))
         return NULL;
-    Node* program = node_new(N_PROGRAM, 1, 1);
-    while (!at(&p, T_EOF))
-        node_add(program, parse_toplevel(&p));
+    Node* program = node_new(NODE_PROGRAM, 1, 1);
+    while (!at(&parser, TOKEN_END_OF_FILE))
+        node_add(program, parse_top_level(&parser));
     return program;
 }

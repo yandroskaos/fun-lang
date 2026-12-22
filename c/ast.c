@@ -4,178 +4,181 @@
 
 // Nodes live until the program exits: a parser run is short, so nothing is freed.
 
-Node* node_new(NodeKind kind, int line, int col)
+Node* node_new(NodeKind kind, int line, int column)
 {
-    Node* n = calloc(1, sizeof(Node));
-    n->kind = kind;
-    n->line = line;
-    n->col = col;
-    return n;
+    Node* node = calloc(1, sizeof(Node));
+    node->kind = kind;
+    node->line = line;
+    node->column = column;
+    return node;
 }
 
-Node* node_text(NodeKind kind, char const* start, int len, int line, int col)
+Node* node_text(NodeKind kind, char const* start, int length, int line, int column)
 {
-    Node* n = node_new(kind, line, col);
-    n->text = malloc((size_t)len + 1);
-    memcpy(n->text, start, (size_t)len);
-    n->text[len] = 0;
-    return n;
+    Node* node = node_new(kind, line, column);
+    node->text = malloc((size_t)length + 1);
+    memcpy(node->text, start, (size_t)length);
+    node->text[length] = 0;
+    return node;
 }
 
-void node_add(Node* parent, Node* kid)
+void node_add(Node* parent, Node* child)
 {
-    if (parent->count == parent->cap)
+    if (parent->count == parent->capacity)
     {
-        parent->cap = parent->cap ? parent->cap * 2 : 4;
-        parent->kids = realloc(parent->kids, sizeof(Node*) * (size_t)parent->cap);
+        parent->capacity = parent->capacity ? parent->capacity * 2 : 4;
+        parent->children = realloc(parent->children, sizeof(Node*) * (size_t)parent->capacity);
     }
-    parent->kids[parent->count++] = kid;
+    parent->children[parent->count++] = child;
 }
 
-static void print_kids(FILE* out, Node const* n)
+static void print_children(FILE* out, Node const* node)
 {
-    for (int i = 0; i < n->count; i++)
+    for (int i = 0; i < node->count; i++)
     {
         fputc(' ', out);
-        node_print(out, n->kids[i]);
+        node_print(out, node->children[i]);
     }
 }
 
-static void print_list(FILE* out, char const* label, Node const* n)
+static void print_list(FILE* out, char const* label, Node const* node)
 {
     fprintf(out, "(%s", label);
-    print_kids(out, n);
+    print_children(out, node);
     fputc(')', out);
 }
 
-void node_print(FILE* out, Node const* n)
+void node_print(FILE* out, Node const* node)
 {
-    if (!n)
+    if (!node)
     {
         fputs("nil", out);
         return;
     }
-    switch (n->kind)
+    switch (node->kind)
     {
-        case N_PROGRAM:
-            for (int i = 0; i < n->count; i++)
+        case NODE_PROGRAM:
+            for (int i = 0; i < node->count; i++)
             {
-                node_print(out, n->kids[i]);
+                node_print(out, node->children[i]);
                 fputc('\n', out);
             }
             break;
-        case N_CLAUSE:
+        case NODE_CLAUSE:
             fputs("(clause ", out);
-            node_print(out, n->a);
+            node_print(out, node->first);
             fputs(" => ", out);
-            node_print(out, n->b);
+            node_print(out, node->second);
             fputc(')', out);
             break;
-        case N_DECL:
+        case NODE_DECLARATION:
             fputs("(decl ", out);
-            node_print(out, n->a);
+            node_print(out, node->first);
             fputc(')', out);
             break;
-        case N_SEQ:
+        case NODE_SEQUENCE:
             fputc('[', out);
-            for (int i = 0; i < n->count; i++)
+            for (int i = 0; i < node->count; i++)
             {
-                if (i) fputc(' ', out);
-                node_print(out, n->kids[i]);
+                if (i)
+                    fputc(' ', out);
+                node_print(out, node->children[i]);
             }
             fputc(']', out);
             break;
-        case N_ITEM:
+        case NODE_ITEM:
             fputs("(item", out);
-            if (n->text) fprintf(out, " %s", n->text);
-            if (n->params)
+            if (node->text)
+                fprintf(out, " %s", node->text);
+            if (node->parameters)
             {
                 fputs(" <", out);
-                print_kids(out, n->params);
+                print_children(out, node->parameters);
                 fputs(" >", out);
             }
-            if (n->a)
+            if (node->first)
             {
                 fputs(" :", out);
-                node_print(out, n->a);
+                node_print(out, node->first);
             }
-            if (n->b)
+            if (node->second)
             {
                 fputs(" =", out);
-                node_print(out, n->b);
+                node_print(out, node->second);
             }
             fputc(')', out);
             break;
-        case N_REPEAT:
+        case NODE_REPEAT:
             fputs("(... ", out);
-            node_print(out, n->a);
+            node_print(out, node->first);
             fputc(')', out);
             break;
-        case N_NAME:
-        case N_QNAME:
-        case N_ACCESS:
-        case N_TAG:
-        case N_NUMBER:
-        case N_STRING:
-        case N_BOOL:
-            fputs(n->text, out);
+        case NODE_NAME:
+        case NODE_QUOTED_NAME:
+        case NODE_ACCESS:
+        case NODE_TAG:
+        case NODE_NUMBER:
+        case NODE_STRING:
+        case NODE_BOOLEAN:
+            fputs(node->text, out);
             break;
-        case N_ANY:
+        case NODE_ANY:
             fputc('_', out);
             break;
-        case N_LIST: print_list(out, "list", n); break;
-        case N_OBJECT: print_list(out, "object", n); break;
-        case N_FIELD:
-            fprintf(out, "(%s=", n->text);
-            print_kids(out, n);
+        case NODE_LIST: print_list(out, "list", node); break;
+        case NODE_OBJECT: print_list(out, "object", node); break;
+        case NODE_FIELD:
+            fprintf(out, "(%s=", node->text);
+            print_children(out, node);
             fputc(')', out);
             break;
-        case N_SPREAD:
-            if (n->a)
+        case NODE_SPREAD:
+            if (node->first)
             {
                 fputs("(spread ", out);
-                node_print(out, n->a);
+                node_print(out, node->first);
                 fputc(')', out);
             }
-            else fputs("...", out);
+            else
+                fputs("...", out);
             break;
-        case N_FUNC: print_list(out, "func", n); break;
-        case N_FCLAUSE:
+        case NODE_FUNCTION: print_list(out, "func", node); break;
+        case NODE_FUNCTION_CLAUSE:
             fputs("(", out);
-            node_print(out, n->a);
+            node_print(out, node->first);
             fputs(" => ", out);
-            node_print(out, n->b);
+            node_print(out, node->second);
             fputc(')', out);
             break;
-        case N_BLOCK: print_list(out, "block", n); break;
-        case N_BIND: print_list(out, "->", n); break;
-        case N_TYPED:
+        case NODE_BLOCK: print_list(out, "block", node); break;
+        case NODE_BIND: print_list(out, "->", node); break;
+        case NODE_TYPED:
             fputs("(typed :", out);
-            node_print(out, n->a);
+            node_print(out, node->first);
             fputs(" =", out);
-            node_print(out, n->b);
+            node_print(out, node->second);
             fputc(')', out);
             break;
-        case N_TNAME:
-            fputs(n->text, out);
-            if (n->count)
+        case NODE_TYPE_NAME:
+            fputs(node->text, out);
+            if (node->count)
             {
                 fputc('<', out);
-                print_kids(out, n);
+                print_children(out, node);
                 fputs(" >", out);
             }
             break;
-        case N_TLIST: print_list(out, "tlist", n); break;
-        case N_TOBJECT: print_list(out, "tobject", n); break;
-        case N_TFUNC:
+        case NODE_TYPE_LIST: print_list(out, "tlist", node); break;
+        case NODE_TYPE_OBJECT: print_list(out, "tobject", node); break;
+        case NODE_TYPE_FUNCTION:
             fputs("(tfunc ", out);
-            node_print(out, n->a);
+            node_print(out, node->first);
             fputs(" => ", out);
-            node_print(out, n->b);
+            node_print(out, node->second);
             fputc(')', out);
             break;
-        case N_TGROUP: print_list(out, "group", n); break;
-        case N_TUNION: print_list(out, "union", n); break;
-        case N_TLITERAL: node_print(out, n->a); break;
+        case NODE_TYPE_GROUP: print_list(out, "group", node); break;
+        case NODE_TYPE_UNION: print_list(out, "union", node); break;
+        case NODE_TYPE_LITERAL: node_print(out, node->first); break;
     }
 }
