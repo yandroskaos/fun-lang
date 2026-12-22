@@ -52,7 +52,7 @@ static char const* const PRELUDE =
 // Memory, growable arrays and strings
 // ---------------------------------------------------------------------------
 
-static void* allocate(size_t size)
+static void* allocate(size_t const size)
 {
     void* memory = malloc(size ? size : 1);
     if (!memory)
@@ -63,7 +63,7 @@ static void* allocate(size_t size)
     return memory;
 }
 
-static void* reallocate(void* memory, size_t size)
+static void* reallocate(void* memory, size_t const size)
 {
     memory = realloc(memory, size ? size : 1);
     if (!memory)
@@ -74,7 +74,7 @@ static void* reallocate(void* memory, size_t size)
     return memory;
 }
 
-static void* allocate_zeroed(size_t size)
+static void* allocate_zeroed(size_t const size)
 {
     void* memory = allocate(size);
     memset(memory, 0, size);
@@ -113,7 +113,7 @@ struct CharBuffer
 };
 typedef struct CharBuffer CharBuffer;
 
-static void buffer_add(CharBuffer* buffer, char const* text, size_t length)
+static void buffer_add(CharBuffer* const buffer, char const* const text, size_t const length)
 {
     if (buffer->length + length + 1 > buffer->capacity)
     {
@@ -125,16 +125,16 @@ static void buffer_add(CharBuffer* buffer, char const* text, size_t length)
     buffer->text[buffer->length] = 0;
 }
 
-static void buffer_add_string(CharBuffer* buffer, char const* text)
+static void buffer_add_string(CharBuffer* const buffer, char const* const text)
 {
     buffer_add(buffer, text, strlen(text));
 }
-static void buffer_add_char(CharBuffer* buffer, char character)
+static void buffer_add_char(CharBuffer* const buffer, char const character)
 {
     buffer_add(buffer, &character, 1);
 }
 
-static void buffer_format_list(CharBuffer* buffer, char const* format, va_list args)
+static void buffer_format_list(CharBuffer* const buffer, char const* const format, va_list args)
 {
     va_list copy;
     va_copy(copy, args);
@@ -146,7 +146,7 @@ static void buffer_format_list(CharBuffer* buffer, char const* format, va_list a
     free(scratch);
 }
 
-static void buffer_format(CharBuffer* buffer, char const* format, ...)
+static void buffer_format(CharBuffer* const buffer, char const* const format, ...)
 {
     va_list args;
     va_start(args, format);
@@ -155,7 +155,7 @@ static void buffer_format(CharBuffer* buffer, char const* format, ...)
 }
 
 // The text built so far, owned by the caller
-static char* buffer_take(CharBuffer* buffer)
+static char* buffer_take(CharBuffer* const buffer)
 {
     if (!buffer->text)
         buffer_add(buffer, "", 0);
@@ -164,7 +164,7 @@ static char* buffer_take(CharBuffer* buffer)
     return text;
 }
 
-static char* copy_text(char const* text, size_t length)
+static char* copy_text(char const* const text, size_t const length)
 {
     char* copy = allocate(length + 1);
     memcpy(copy, text, length);
@@ -183,7 +183,7 @@ struct Position
 };
 typedef struct Position Position;
 
-static void finish(CharBuffer* buffer)
+static void finish(CharBuffer const* const buffer)
 {
     fputs(buffer->text, stdout);
     fputc('\n', stdout);
@@ -192,7 +192,7 @@ static void finish(CharBuffer* buffer)
 }
 
 // An error while loading, at a node
-static void load_error(Node const* node, char const* format, ...)
+static void load_error(Node const* const node, char const* const format, ...)
 {
     CharBuffer buffer = {0};
     buffer_format(&buffer, "line %d, column %d: ", node->line, node->column);
@@ -204,7 +204,7 @@ static void load_error(Node const* node, char const* format, ...)
 }
 
 // An error while running, at an instruction
-static void runtime_error(Position at, char const* format, ...)
+static void runtime_error(Position const at, char const* const format, ...)
 {
     CharBuffer buffer = {0};
     buffer_format(&buffer, "line %d, column %d: Runtime error: ", at.line, at.column);
@@ -240,7 +240,7 @@ static struct
     size_t count;
 } names = {0};
 
-static uint64_t hash_text(char const* text, size_t length)
+static uint64_t hash_text(char const* const text, size_t const length)
 {
     uint64_t hash = 1469598103934665603ULL;
     for (size_t i = 0; i < length; i++)
@@ -248,7 +248,7 @@ static uint64_t hash_text(char const* text, size_t length)
     return hash;
 }
 
-static Name* intern_length(char const* text, size_t length)
+static Name* intern_length(char const* const text, size_t const length)
 {
     if (names.count * 2 >= names.capacity)
     {
@@ -280,14 +280,14 @@ static Name* intern_length(char const* text, size_t length)
     return name;
 }
 
-static Name* intern(char const* text)
+static Name* intern(char const* const text)
 {
     return intern_length(text, strlen(text));
 }
 
 // The name with this text, if there is one. Every key of every object is interned, so a string never interned
 // isn't a key of any object, and looking it up adds nothing.
-static Name* find_name(char const* text, size_t length)
+static Name* find_name(char const* const text, size_t const length)
 {
     if (!names.capacity)
         return NULL;
@@ -298,7 +298,7 @@ static Name* find_name(char const* text, size_t length)
     return NULL;
 }
 
-static bool text_equals(char const* first, char const* second)
+static bool text_equals(char const* const first, char const* const second)
 {
     return first && second && strcmp(first, second) == 0;
 }
@@ -362,31 +362,31 @@ struct Value
 };
 typedef struct Value Value;
 
-static Value number_value(double number)
+static Value number_value(double const number)
 {
     return (Value){.kind = VALUE_NUMBER, .number = number};
 }
-static Value boolean_value(bool boolean)
+static Value boolean_value(bool const boolean)
 {
     return (Value){.kind = VALUE_BOOLEAN, .boolean = boolean};
 }
-static Value tag_value(Tag const* tag)
+static Value tag_value(Tag const* const tag)
 {
     return (Value){.kind = VALUE_TAG, .tag = tag};
 }
-static Value string_value(String* string)
+static Value string_value(String* const string)
 {
     return (Value){.kind = VALUE_STRING, .string = string};
 }
-static Value list_value(List* list)
+static Value list_value(List* const list)
 {
     return (Value){.kind = VALUE_LIST, .list = list};
 }
-static Value object_value(Object* object)
+static Value object_value(Object* const object)
 {
     return (Value){.kind = VALUE_OBJECT, .object = object};
 }
-static Value function_value(Function* function)
+static Value function_value(Function* const function)
 {
     return (Value){.kind = VALUE_FUNCTION, .function = function};
 }
@@ -409,11 +409,11 @@ struct List
     uint32_t end;
 };
 
-static size_t list_length(List const* list)
+static size_t list_length(List const* const list)
 {
     return list->end - list->begin;
 }
-static Value const* list_at(List const* list, size_t index)
+static Value const* list_at(List const* const list, size_t const index)
 {
     return &list->base->items[list->begin + index];
 }
@@ -443,14 +443,14 @@ struct Object
     uint32_t index_capacity;  // a power of two, at least twice count
 };
 
-static inline uint32_t key_hash(Name const* key)
+static inline uint32_t key_hash(Name const* const key)
 {
     uint64_t hash = (uint64_t)(uintptr_t)key * 0x9E3779B97F4A7C15ULL;
     return (uint32_t)(hash >> 32);
 }
 
 // The field's position, or count when it has no such key
-static uint32_t object_position(Object const* object, Name const* key)
+static uint32_t object_position(Object const* const object, Name const* const key)
 {
     if (!object->index)
     {
@@ -466,13 +466,13 @@ static uint32_t object_position(Object const* object, Name const* key)
     return object->count;
 }
 
-static Value const* object_find(Object const* object, Name const* key)
+static Value const* object_find(Object const* const object, Name const* const key)
 {
     uint32_t i = object_position(object, key);
     return i < object->count ? &object->fields[i].value : NULL;
 }
 
-static void index_put(uint32_t* index, uint32_t capacity, Name const* key, uint32_t position)
+static void index_put(uint32_t* const index, uint32_t const capacity, Name const* const key, uint32_t const position)
 {
     uint32_t j = key_hash(key) & (capacity - 1);
     while (index[j])
@@ -481,7 +481,7 @@ static void index_put(uint32_t* index, uint32_t capacity, Name const* key, uint3
 }
 
 // Builds the index again from the fields, or drops it when the object is small enough to search in order
-static void object_reindex(Object* object)
+static void object_reindex(Object* const object)
 {
     free(object->index);
     object->index = NULL;
@@ -558,7 +558,7 @@ static Pool object_pool = {.size = sizeof(Object)};
 static Pool function_pool = {.size = sizeof(Function)};
 static Pool environment_pool = {.size = sizeof(Environment)};
 
-static void* pool_get(Pool* pool)
+static void* pool_get(Pool* const pool)
 {
     if (pool->head)
     {
@@ -569,7 +569,7 @@ static void* pool_get(Pool* pool)
     return allocate(pool->size);
 }
 
-static void pool_put(Pool* pool, void* item)
+static void pool_put(Pool* const pool, void* const item)
 {
     *(void**)item = pool->head;
     pool->head = item;
@@ -582,7 +582,7 @@ static struct
     size_t threshold;
 } heap = {.threshold = HEAP_MINIMUM};
 
-static void heap_link(HeapObject* object)
+static void heap_link(HeapObject* const object)
 {
     object->listed = true;
     object->next = heap.all;
@@ -590,14 +590,14 @@ static void heap_link(HeapObject* object)
     heap.since++;
 }
 
-static void heap_init(HeapObject* object, HeapType type, bool permanent)
+static void heap_init(HeapObject* const object, HeapType const type, bool const permanent)
 {
     *object = (HeapObject){.type = type, .permanent = permanent};
     if (!permanent)
         heap_link(object);
 }
 
-static String* new_string(char const* text, size_t length, bool permanent)
+static String* new_string(char const* const text, size_t const length, bool const permanent)
 {
     String* string = allocate(sizeof(String) + length + 1);
     heap_init(&string->header, HEAP_STRING, permanent);
@@ -608,7 +608,7 @@ static String* new_string(char const* text, size_t length, bool permanent)
 }
 
 // A list that owns items, an array of n values from xmalloc
-static List* new_list(Value* items, size_t count)
+static List* new_list(Value* const items, size_t const count)
 {
     List* list = pool_get(&list_pool);
     *list = (List){.base = list, .items = items, .begin = 0, .end = (uint32_t)count};
@@ -616,7 +616,7 @@ static List* new_list(Value* items, size_t count)
     return list;
 }
 
-static List* list_slice(List const* list, size_t from, size_t to)
+static List* list_slice(List const* const list, size_t const from, size_t const to)
 {
     List* view = pool_get(&list_pool);
     *view = (List){.base = list->base, .begin = list->begin + (uint32_t)from, .end = list->begin + (uint32_t)to};
@@ -634,7 +634,7 @@ static Object* new_object(void)
 }
 
 // Adds a key the object hasn't got, last
-static void object_append(Object* object, Name const* key, Value value)
+static void object_append(Object* const object, Name const* const key, Value const value)
 {
     if (object->count == object->capacity)
     {
@@ -649,7 +649,7 @@ static void object_append(Object* object, Name const* key, Value value)
 }
 
 // Sets a field of an object being built, or of one no one else can see
-static void object_set(Object* object, Name const* key, Value value)
+static void object_set(Object* const object, Name const* const key, Value const value)
 {
     uint32_t i = object_position(object, key);
     if (i < object->count)
@@ -659,7 +659,7 @@ static void object_set(Object* object, Name const* key, Value value)
 }
 
 // A copy of the object no one else sees
-static Object* object_copy(Object const* object)
+static Object* object_copy(Object const* const object)
 {
     Object* copy = new_object();
     copy->tag = object->tag;
@@ -677,7 +677,7 @@ static Object* object_copy(Object const* object)
 }
 
 // A second reference to v is made: from now on, an update copies it
-static void share(Value value)
+static void share(Value const value)
 {
     if (value.kind == VALUE_LIST)
         value.list->header.shared = true;
@@ -685,7 +685,7 @@ static void share(Value value)
         value.object->header.shared = true;
 }
 
-static Function* new_function(bool permanent)
+static Function* new_function(bool const permanent)
 {
     Function* function = pool_get(&function_pool);
     *function = (Function){0};
@@ -705,7 +705,7 @@ static Environment* new_environment(void)
     return environment;
 }
 
-static void free_object(HeapObject* object)
+static void free_object(HeapObject* const object)
 {
     switch ((HeapType)object->type)
     {
@@ -736,19 +736,19 @@ static void free_object(HeapObject* object)
 }
 
 // An Environment no closure captured has nothing left that can reach it
-static void release_environment(Environment* environment)
+static void release_environment(Environment* const environment)
 {
     if (environment && !environment->header.listed)
         free_object(&environment->header);
 }
 
-static Value* environment_slot(Environment* environment, uint32_t slot)
+static Value* environment_slot(Environment* const environment, uint32_t const slot)
 {
     return slot < ENVIRONMENT_INLINE_SLOTS ? &environment->inline_values[slot] : &environment->extra_values[slot - ENVIRONMENT_INLINE_SLOTS];
 }
 
 // Ready for a clause with n slots, none bound yet
-static void environment_reset(Environment* environment, uint32_t slots)
+static void environment_reset(Environment* const environment, uint32_t const slots)
 {
     if (slots > ENVIRONMENT_INLINE_SLOTS && slots - ENVIRONMENT_INLINE_SLOTS > environment->extra_capacity)
     {
@@ -762,7 +762,7 @@ static void environment_reset(Environment* environment, uint32_t slots)
 
 typedef VECTOR(HeapObject*) Work;
 
-static void work_value(Work* work, Value value)
+static void work_value(Work* const work, Value const value)
 {
     switch (value.kind)
     {
@@ -775,7 +775,7 @@ static void work_value(Work* work, Value value)
 }
 
 // Pushes the objects o holds
-static void trace(HeapObject const* heap_object, Work* work)
+static void trace(HeapObject const* const heap_object, Work* const work)
 {
     switch ((HeapType)heap_object->type)
     {
@@ -818,7 +818,7 @@ static void trace(HeapObject const* heap_object, Work* work)
 }
 
 // Marks everything reachable from the roots in work, then frees the rest
-static void heap_collect(Work* work)
+static void heap_collect(Work* const work)
 {
     while (work->length)
     {
@@ -858,7 +858,7 @@ static void heap_collect(Work* work)
 // Equality and printing
 // ---------------------------------------------------------------------------
 
-static bool equal(Value first, Value second)
+static bool equal(Value const first, Value const second)
 {
     if (first.kind != second.kind)
         return false;
@@ -902,7 +902,7 @@ static bool equal(Value first, Value second)
 }
 
 // As JavaScript prints numbers: 120, 3.14159, 0.30000000000000004, 1e+21
-static void format_number(CharBuffer* buffer, double number)
+static void format_number(CharBuffer* const buffer, double const number)
 {
     if (isnan(number))
     {
@@ -973,7 +973,7 @@ static void format_number(CharBuffer* buffer, double number)
     }
 }
 
-static void format_value(CharBuffer* buffer, Value value, bool top)
+static void format_value(CharBuffer* const buffer, Value const value, bool const top)
 {
     switch ((ValueKind)value.kind)
     {
@@ -1044,7 +1044,7 @@ static void format_value(CharBuffer* buffer, Value value, bool top)
 }
 
 // The text of a value, owned by the caller
-static char* show(Value value, bool top)
+static char* show(Value const value, bool const top)
 {
     CharBuffer buffer = {0};
     format_value(&buffer, value, top);
@@ -1188,7 +1188,7 @@ struct Clauses
 static Name* REC_NAME = NULL;
 
 // Literals in the code are permanent; one made while running (a literal type being matched) is collectable
-static bool literal_value(Node const* node, bool permanent, Value* out)
+static bool literal_value(Node const* const node, bool const permanent, Value* const out)
 {
     switch (node->kind)
     {
@@ -1218,7 +1218,7 @@ struct Scope
 };
 typedef struct Scope Scope;
 
-static int scope_find(Scope const* scope, Name const* name)
+static int scope_find(Scope const* const scope, Name const* const name)
 {
     for (size_t k = 0; k < scope->names.length; k++)
         if (scope->names.items[k] == name)
@@ -1227,7 +1227,7 @@ static int scope_find(Scope const* scope, Name const* name)
 }
 
 // The slot for a name a pattern binds: a name bound again in the same clause means the same value
-static int scope_bind(Scope* scope, Name const* name, bool verb)
+static int scope_bind(Scope* const scope, Name const* const name, bool const verb)
 {
     int slot = scope_find(scope, name);
     if (slot >= 0 && scope->arrow && (size_t)slot < scope->fresh)
@@ -1244,7 +1244,7 @@ static int scope_bind(Scope* scope, Name const* name, bool verb)
 }
 
 // The names -> bound inside a builder end with it: their slots stay, but no name finds them
-static void scope_hide(Scope* scope, size_t from)
+static void scope_hide(Scope const* const scope, size_t const from)
 {
     for (size_t k = from; k < scope->names.length; k++)
         scope->names.items[k] = NULL;
@@ -1252,7 +1252,7 @@ static void scope_hide(Scope* scope, size_t from)
 
 // Where a name used in a body is bound: how many Environments up, and in which slot. False for a global.
 // Each literal the name crosses on the way out uses a name bound around it, so it keeps the Environment it's made in.
-static bool resolve(Scope const* scope, Name const* name, Instruction* instruction)
+static bool resolve(Scope const* const scope, Name const* const name, Instruction* const instruction)
 {
     uint32_t depth = 0;
     for (Scope const* outer = scope; outer; outer = outer->parent, depth++)
@@ -1276,9 +1276,9 @@ static bool resolve(Scope const* scope, Name const* name, Instruction* instructi
 // Compiling patterns
 // ---------------------------------------------------------------------------
 
-static Subpattern* compile_subpattern(Node const* node, Scope* scope);
+static Subpattern* compile_subpattern(Node const* const node, Scope* const scope);
 
-static Pattern compile_pattern(Node const* item, Scope* scope)
+static Pattern compile_pattern(Node const* const item, Scope* const scope)
 {
     Pattern pattern = {.slot = -1, .type = item->first};
     Name const* name = NULL;
@@ -1301,7 +1301,7 @@ static Pattern compile_pattern(Node const* item, Scope* scope)
     return pattern;
 }
 
-static Subpattern* compile_subpattern(Node const* node, Scope* scope)
+static Subpattern* compile_subpattern(Node const* const node, Scope* const scope)
 {
     Value literal = {0};
     if (literal_value(node, true, &literal))
@@ -1405,9 +1405,9 @@ static Subpattern* compile_subpattern(Node const* node, Scope* scope)
 // Compiling bodies to instructions
 // ---------------------------------------------------------------------------
 
-static void compile_expression(Node const* node, Code* code, Scope* scope);
+static void compile_expression(Node const* const node, Code* const code, Scope* const scope);
 
-static bool name_listed(NameList const* list, Name const* name)
+static bool name_listed(NameList const* const list, Name const* const name)
 {
     for (size_t i = 0; i < list->length; i++)
         if (list->items[i] == name)
@@ -1416,8 +1416,7 @@ static bool name_listed(NameList const* list, Name const* name)
 }
 
 // literal: the clause belongs to a function literal, so it binds rec
-static Clause compile_clause(Node* const* items, int count, Node* const* body, int body_count, Node const* at,
-                             Scope* parent, Clauses* owner, bool literal)
+static Clause compile_clause(Node* const* const items, int const count, Node* const* const body, int const body_count, Node const* const at, Scope* const parent, Clauses* const owner, bool const literal)
 {
     Clause clause = {0};
     Scope scope = {0};
@@ -1453,12 +1452,12 @@ static Clause compile_clause(Node* const* items, int count, Node* const* body, i
     return clause;
 }
 
-static Instruction instruction(Operation op, Node const* node)
+static Instruction instruction(Operation const op, Node const* const node)
 {
     return (Instruction){.operation = op, .at = {.line = node->line, .column = node->column}};
 }
 
-static Instruction named_instruction(Operation op, Node const* node, char const* name)
+static Instruction named_instruction(Operation const op, Node const* const node, char const* const name)
 {
     Instruction result = instruction(op, node);
     result.name = intern(name);
@@ -1466,7 +1465,7 @@ static Instruction named_instruction(Operation op, Node const* node, char const*
 }
 
 // A name in a body: a local (pushed, or called if it's a verb) or a global verb
-static void compile_word(Node const* node, char const* name, Code* code, Scope* scope)
+static void compile_word(Node const* const node, char const* const name, Code* const code, Scope const* const scope)
 {
     Instruction emitted = named_instruction(OPERATION_WORD, node, name);
     if (resolve(scope, emitted.name, &emitted))
@@ -1474,7 +1473,7 @@ static void compile_word(Node const* node, char const* name, Code* code, Scope* 
     VECTOR_PUSH(*code, emitted);
 }
 
-static void push_clause(Clauses* clauses, Clause clause)
+static void push_clause(Clauses* const clauses, Clause clause)
 {
     if (clauses->length == clauses->capacity)
     {
@@ -1487,7 +1486,7 @@ static void push_clause(Clauses* clauses, Clause clause)
     clauses->index = NULL;
 }
 
-static Clauses* compile_function(Node const* node, Scope* parent, bool literal)
+static Clauses* compile_function(Node const* const node, Scope* const parent, bool const literal)
 {
     Clauses* clauses = allocate_zeroed(sizeof(Clauses));
     if (node->kind == NODE_BLOCK)
@@ -1508,7 +1507,7 @@ static Clauses* compile_function(Node const* node, Scope* parent, bool literal)
 // (tag  spreads...  key= code  name...  key= code ...)
 // Before the first key: code that leaves the tag, and computed spreads (code then ...). Written keys win over
 // spreads wherever they are, and between spreads the later one wins.
-static void compile_object_builder(Node const* node, Code* code, Scope* scope)
+static void compile_object_builder(Node const* const node, Code* const code, Scope* const scope)
 {
     VECTOR_PUSH(*code, instruction(OPERATION_OBJECT_BEGIN, node));
     bool before = true;
@@ -1546,7 +1545,7 @@ static void compile_object_builder(Node const* node, Code* code, Scope* scope)
     VECTOR_PUSH(*code, instruction(OPERATION_OBJECT_END, node));
 }
 
-static void compile_expression(Node const* node, Code* code, Scope* scope)
+static void compile_expression(Node const* const node, Code* const code, Scope* const scope)
 {
     Value literal = {0};
     if (literal_value(node, true, &literal))
@@ -1639,7 +1638,7 @@ struct SpecificityAccumulator
 };
 typedef struct SpecificityAccumulator SpecificityAccumulator;
 
-static void accumulate(SpecificityAccumulator* accumulator, int comparison)
+static void accumulate(SpecificityAccumulator* const accumulator, int const comparison)
 {
     if (comparison == INCOMPARABLE)
         accumulator->incomparable = true;
@@ -1649,7 +1648,7 @@ static void accumulate(SpecificityAccumulator* accumulator, int comparison)
         accumulator->less = true;
 }
 
-static int accumulated_result(SpecificityAccumulator accumulator)
+static int accumulated_result(SpecificityAccumulator const accumulator)
 {
     if (accumulator.incomparable || (accumulator.more && accumulator.less))
         return INCOMPARABLE;
@@ -1657,15 +1656,15 @@ static int accumulated_result(SpecificityAccumulator accumulator)
                                                    : 0;
 }
 
-static bool is_literal(Pattern const* pattern)
+static bool is_literal(Pattern const* const pattern)
 {
     return pattern->subpattern && pattern->subpattern->kind == SUBPATTERN_LITERAL;
 }
 
 static int compare_subpatterns(Subpattern const* first, Subpattern const* second);
-static int compare_types(Node const* first, Node const* second);
+static int compare_types(Node const* const first, Node const* const second);
 
-static int compare_patterns(Pattern const* first, Pattern const* second)
+static int compare_patterns(Pattern const* const first, Pattern const* const second)
 {
     // A literal is a single value: more specific than anything else that matched it
     if (is_literal(first) || is_literal(second))
@@ -1679,7 +1678,7 @@ static int compare_patterns(Pattern const* first, Pattern const* second)
     return accumulated_result(accumulator);
 }
 
-static int compare_lists(Subpattern const* first, Subpattern const* second)
+static int compare_lists(Subpattern const* const first, Subpattern const* const second)
 {
     if (first->after.length || second->after.length)
         return INCOMPARABLE;
@@ -1713,7 +1712,7 @@ static int compare_lists(Subpattern const* first, Subpattern const* second)
     return accumulated_result(accumulator);
 }
 
-static Pattern const* subpattern_field(Subpattern const* subpattern, Name const* key)
+static Pattern const* subpattern_field(Subpattern const* const subpattern, Name const* const key)
 {
     for (size_t i = 0; i < subpattern->fields.length; i++)
         if (subpattern->fields.items[i].key == key)
@@ -1721,7 +1720,7 @@ static Pattern const* subpattern_field(Subpattern const* subpattern, Name const*
     return NULL;
 }
 
-static int compare_objects(Subpattern const* first, Subpattern const* second)
+static int compare_objects(Subpattern const* const first, Subpattern const* const second)
 {
     SpecificityAccumulator accumulator = {0};
     if (first->tag != second->tag)
@@ -1759,14 +1758,14 @@ static int compare_subpatterns(Subpattern const* first, Subpattern const* second
     return INCOMPARABLE;
 }
 
-static bool same_text(char const* first, char const* second)
+static bool same_text(char const* const first, char const* const second)
 {
     if (!first || !second)
         return (!first || !*first) && (!second || !*second);
     return strcmp(first, second) == 0;
 }
 
-static bool same_type(Node const* first, Node const* second)
+static bool same_type(Node const* const first, Node const* const second)
 {
     if (!first || !second)
         return first == second;
@@ -1780,7 +1779,7 @@ static bool same_type(Node const* first, Node const* second)
     return true;
 }
 
-static bool union_has(Node const* union_type, Node const* type)
+static bool union_has(Node const* const union_type, Node const* const type)
 {
     if (union_type->kind != NODE_TYPE_UNION)
         return false;
@@ -1790,7 +1789,7 @@ static bool union_has(Node const* union_type, Node const* type)
     return false;
 }
 
-static int compare_types(Node const* first, Node const* second)
+static int compare_types(Node const* const first, Node const* const second)
 {
     if (!first && !second)
         return 0;
@@ -1807,7 +1806,7 @@ static int compare_types(Node const* first, Node const* second)
     return INCOMPARABLE;
 }
 
-static int compare_clauses_uncached(Clause const* first, Clause const* second)
+static int compare_clauses_uncached(Clause const* const first, Clause const* const second)
 {
     if (first->arity != second->arity)
         return INCOMPARABLE;
@@ -1820,7 +1819,7 @@ static int compare_clauses_uncached(Clause const* first, Clause const* second)
 }
 
 // Two clauses always compare the same way, so each comparison is worked out once
-static int compare_clauses(Clause const* first, Clause const* second)
+static int compare_clauses(Clause const* const first, Clause const* const second)
 {
     enum
     {
@@ -1868,7 +1867,7 @@ static struct
     size_t count;
 } object_types = {0};
 
-static size_t hash_pointer(void const* pointer)
+static size_t hash_pointer(void const* const pointer)
 {
     uintptr_t bits = (uintptr_t)pointer;
     bits ^= bits >> 33;
@@ -1877,7 +1876,7 @@ static size_t hash_pointer(void const* pointer)
     return (size_t)bits;
 }
 
-static void object_types_put(Node const* key, ObjectType* value)
+static void object_types_put(Node const* const key, ObjectType* const value)
 {
     if (object_types.count * 2 >= object_types.capacity)
     {
@@ -1908,7 +1907,7 @@ static void object_types_put(Node const* key, ObjectType* value)
     object_types.count++;
 }
 
-static ObjectType const* object_type(Node const* type)
+static ObjectType const* object_type(Node const* const type)
 {
     if (object_types.capacity)
     {
@@ -1938,7 +1937,7 @@ static ObjectType const* object_type(Node const* type)
     return result;
 }
 
-static bool match_type(Node const* type, Value value, int depth)
+static bool match_type(Node const* const type, Value const value, int const depth)
 {
     switch (type->kind)
     {
@@ -2067,7 +2066,7 @@ static Clauses no_clauses = {0};
 static Position current = {.line = 1, .column = 1};
 static Environment* pending = NULL;                 // the Environment the next clause tried binds into
 
-static Value pop(Position at)
+static Value pop(Position const at)
 {
     if (stack.length <= stack_floor)
         runtime_error(at, stack.length == 0 ? "the stack is empty" : "this takes a value from below the builder's mark");
@@ -2081,14 +2080,14 @@ static void grow_stack(void)
 
 // Inline, so a value goes from registers to the stack: through a copy in memory, the copy is read back right after
 // it's written, field by field, and the CPU stalls until the writes land
-static inline void push(Value value)
+static inline void push(Value const value)
 {
     if (stack.length == stack.capacity)
         grow_stack();
     stack.items[stack.length++] = value;
 }
 
-static Value const* field(Value object, Name const* key, Position at)
+static Value const* field(Value const object, Name const* const key, Position const at)
 {
     if (object.kind != VALUE_OBJECT)
         runtime_error(at, ".%s needs an object, found %s", key->text, show(object, false));
@@ -2098,7 +2097,7 @@ static Value const* field(Value object, Name const* key, Position at)
     return found;
 }
 
-static void set_field(Fields* fields, Name const* key, Value value)
+static void set_field(Fields* const fields, Name const* const key, Value const value)
 {
     for (size_t i = 0; i < fields->length; i++)
     {
@@ -2116,16 +2115,16 @@ static void set_field(Fields* fields, Name const* key, Value value)
 // Natives: the C side of the prelude's (#native lib= name=) clauses
 // ---------------------------------------------------------------------------
 
-#define NATIVE_ARITHMETIC(name, expr)                                               \
-    static int name(const Value* arguments, Value* out, const void* data)           \
-    {                                                                               \
-        (void)data;                                                                 \
-        if (arguments[0].kind != VALUE_NUMBER || arguments[1].kind != VALUE_NUMBER) \
-            return NATIVE_NO_MATCH;                                                 \
-        double x = arguments[0].number;                                             \
-        double y = arguments[1].number;                                             \
-        *out = number_value(expr);                                                  \
-        return NATIVE_VALUE;                                                        \
+#define NATIVE_ARITHMETIC(name, expr)                                                       \
+    static int name(Value const* const arguments, Value* const out, void const* const data) \
+    {                                                                                       \
+        (void)data;                                                                         \
+        if (arguments[0].kind != VALUE_NUMBER || arguments[1].kind != VALUE_NUMBER)         \
+            return NATIVE_NO_MATCH;                                                         \
+        double x = arguments[0].number;                                                     \
+        double y = arguments[1].number;                                                     \
+        *out = number_value(expr);                                                          \
+        return NATIVE_VALUE;                                                                \
     }
 
 NATIVE_ARITHMETIC(native_subtract, x - y)
@@ -2133,7 +2132,7 @@ NATIVE_ARITHMETIC(native_multiply, x* y)
 NATIVE_ARITHMETIC(native_divide, x / y)
 NATIVE_ARITHMETIC(native_modulo, fmod(x, y))
 
-static int compare_strings(String const* first, String const* second)
+static int compare_strings(String const* const first, String const* const second)
 {
     size_t length = first->length < second->length ? first->length : second->length;
     int comparison = memcmp(first->chars, second->chars, length);
@@ -2145,7 +2144,7 @@ static int compare_strings(String const* first, String const* second)
 
 // Numbers or strings, in order
 #define NATIVE_COMPARISON(name, op)                                                               \
-    static int name(const Value* arguments, Value* out, const void* data)                         \
+    static int name(Value const* const arguments, Value* const out, void const* const data)       \
     {                                                                                             \
         (void)data;                                                                               \
         if (arguments[0].kind == VALUE_NUMBER && arguments[1].kind == VALUE_NUMBER)               \
@@ -2162,7 +2161,7 @@ NATIVE_COMPARISON(native_greater, >)
 NATIVE_COMPARISON(native_less_or_equal, <=)
 NATIVE_COMPARISON(native_greater_or_equal, >=)
 
-static int native_add(Value const* arguments, Value* out, void const* data)
+static int native_add(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     if (arguments[0].kind == VALUE_NUMBER && arguments[1].kind == VALUE_NUMBER)
@@ -2183,21 +2182,21 @@ static int native_add(Value const* arguments, Value* out, void const* data)
     return NATIVE_VALUE;
 }
 
-static int native_equal(Value const* arguments, Value* out, void const* data)
+static int native_equal(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     *out = boolean_value(equal(arguments[0], arguments[1]));
     return NATIVE_VALUE;
 }
 
-static int native_not_equal(Value const* arguments, Value* out, void const* data)
+static int native_not_equal(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     *out = boolean_value(!equal(arguments[0], arguments[1]));
     return NATIVE_VALUE;
 }
 
-static int native_to_string(Value const* arguments, Value* out, void const* data)
+static int native_to_string(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     char* text = show(arguments[0], true);
@@ -2211,7 +2210,7 @@ static int native_to_string(Value const* arguments, Value* out, void const* data
 // marking, and one put in is marked. An update is in place when no one else sees the list or object.
 
 // The list's index i, or NULL
-static Value const* list_slot(List const* list, Value index)
+static Value const* list_slot(List const* const list, Value const index)
 {
     if (index.kind != VALUE_NUMBER)
         return NULL;
@@ -2222,7 +2221,7 @@ static Value const* list_slot(List const* list, Value index)
 }
 
 // The object's value at the key, or NULL
-static Value const* object_slot(Object const* object, Value key)
+static Value const* object_slot(Object const* const object, Value const key)
 {
     if (key.kind != VALUE_STRING)
         return NULL;
@@ -2231,7 +2230,7 @@ static Value const* object_slot(Object const* object, Value key)
 }
 
 // a b range: [a a+1 ... ] while below b, made in one step
-static int native_range(Value const* arguments, Value* out, void const* data)
+static int native_range(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     if (arguments[0].kind != VALUE_NUMBER || arguments[1].kind != VALUE_NUMBER)
@@ -2250,7 +2249,7 @@ static int native_range(Value const* arguments, Value* out, void const* data)
 }
 
 // l i get, o k get: the value there, or #none
-static int native_get(Value const* arguments, Value* out, void const* data)
+static int native_get(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     Value const* found = NULL;
@@ -2266,7 +2265,7 @@ static int native_get(Value const* arguments, Value* out, void const* data)
 
 // l i v set: the list with its index i replaced, which must be in it. o k v set: the object with the key k added or
 // replaced, as (o... k= v) does.
-static int native_set(Value const* arguments, Value* out, void const* data)
+static int native_set(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     if (arguments[0].kind == VALUE_LIST)
@@ -2301,7 +2300,7 @@ static int native_set(Value const* arguments, Value* out, void const* data)
 }
 
 // l i has, o k has: whether there's a value there
-static int native_has(Value const* arguments, Value* out, void const* data)
+static int native_has(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     if (arguments[0].kind == VALUE_LIST && arguments[1].kind == VALUE_NUMBER)
@@ -2313,7 +2312,7 @@ static int native_has(Value const* arguments, Value* out, void const* data)
     return NATIVE_VALUE;
 }
 
-static int compare_keys(void const* first_element, void const* second_element)
+static int compare_keys(void const* const first_element, void const* const second_element)
 {
     Name const* first = *(Name const* const*)first_element;
     Name const* second = *(Name const* const*)second_element;
@@ -2323,7 +2322,7 @@ static int compare_keys(void const* first_element, void const* second_element)
 
 // o keys: the object's keys, as strings, sorted by their bytes. An object is a set of keys, so equal objects give
 // equal lists; the order they were written in is only how show prints them.
-static int native_keys(Value const* arguments, Value* out, void const* data)
+static int native_keys(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     if (arguments[0].kind != VALUE_OBJECT)
@@ -2341,14 +2340,14 @@ static int native_keys(Value const* arguments, Value* out, void const* data)
     return NATIVE_VALUE;
 }
 
-static int compare_fields(void const* first_element, void const* second_element)
+static int compare_fields(void const* const first_element, void const* const second_element)
 {
     return compare_keys(&((Field const*)first_element)->key, &((Field const*)second_element)->key);
 }
 
 // o sort: the same object with its keys in sorted order, the order keys gives. It's == to o: the order is only how
 // show prints it, so this makes equal objects print the same.
-static int native_sort(Value const* arguments, Value* out, void const* data)
+static int native_sort(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     if (arguments[0].kind != VALUE_OBJECT)
@@ -2364,7 +2363,7 @@ static int native_sort(Value const* arguments, Value* out, void const* data)
 }
 
 // o k remove: the object without the key k, the same object if it hasn't got it
-static int native_remove(Value const* arguments, Value* out, void const* data)
+static int native_remove(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     if (arguments[0].kind != VALUE_OBJECT || arguments[1].kind != VALUE_STRING)
@@ -2385,7 +2384,7 @@ static int native_remove(Value const* arguments, Value* out, void const* data)
 }
 
 // "12", " -3.5 ": a number; anything else isn't
-static bool parse_number(char const* source_text, size_t length, double* out)
+static bool parse_number(char const* const source_text, size_t const length, double* const out)
 {
     size_t i = 0;
     while (i < length && (source_text[i] == ' ' || (source_text[i] >= '\t' && source_text[i] <= '\r')))
@@ -2418,7 +2417,7 @@ static bool parse_number(char const* source_text, size_t length, double* out)
     return true;
 }
 
-static int native_to_number(Value const* arguments, Value* out, void const* data)
+static int native_to_number(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)data;
     if (arguments[0].kind != VALUE_STRING)
@@ -2428,7 +2427,7 @@ static int native_to_number(Value const* arguments, Value* out, void const* data
     return NATIVE_VALUE;
 }
 
-static int native_show(Value const* arguments, Value* out, void const* data)
+static int native_show(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)out;
     (void)data;
@@ -2439,7 +2438,7 @@ static int native_show(Value const* arguments, Value* out, void const* data)
     return NATIVE_NOTHING;
 }
 
-static int native_read_line(Value const* arguments, Value* out, void const* data)
+static int native_read_line(Value const* const arguments, Value* const out, void const* const data)
 {
     (void)arguments;
     (void)data;
@@ -2467,7 +2466,7 @@ static int native_read_line(Value const* arguments, Value* out, void const* data
 }
 
 // .x as a function: reads the field x
-static int native_access(Value const* arguments, Value* out, void const* data)
+static int native_access(Value const* const arguments, Value* const out, void const* const data)
 {
     *out = *field(arguments[0], (Name const*)data, current);
     return NATIVE_VALUE;
@@ -2506,7 +2505,7 @@ static const struct
 // Loading
 // ---------------------------------------------------------------------------
 
-static Function* verb(char const* text)
+static Function* verb(char const* const text)
 {
     Name* name = intern(text);
     if (!name->global)
@@ -2520,7 +2519,7 @@ static Function* verb(char const* text)
 }
 
 // inputs... name => body ;
-static void load_clause(Node const* definition)
+static void load_clause(Node const* const definition)
 {
     Node const* items = definition->first;
     Node const* name_item = items->children[items->count - 1];
@@ -2531,7 +2530,7 @@ static void load_clause(Node const* definition)
 }
 
 // 'f : {ins => outs} = (#native lib="..." name="...") ;
-static Native native_clause(Node const* item)
+static Native native_clause(Node const* const item)
 {
     Node const* object = item->second;
     char const* library = "undefined";
@@ -2564,7 +2563,7 @@ static Native native_clause(Node const* item)
     return (Native){0};
 }
 
-static void load_declaration(Node const* definition)
+static void load_declaration(Node const* const definition)
 {
     Node const* items = definition->first;
     if (items->count != 1)
@@ -2598,7 +2597,7 @@ static void load_declaration(Node const* definition)
     // anything else, like pi:number ; is a promise
 }
 
-static void load(char const* source)
+static void load(char const* const source)
 {
     Node* program = parse_program(source);   // a syntax error is printed already
     if (!program)
@@ -2620,7 +2619,7 @@ static void load(char const* source)
 // Calling: the most specific clause that matches runs; the native clause, if no other matches
 // ---------------------------------------------------------------------------
 
-static char* describe_top(size_t count)
+static char* describe_top(size_t const count)
 {
     size_t from = stack.length >= count ? stack.length - count : 0;
     if (from < stack_floor)
@@ -2637,15 +2636,15 @@ static char* describe_top(size_t count)
     return buffer_take(&buffer);
 }
 
-static char const* function_name(Function const* fn)
+static char const* function_name(Function const* const fn)
 {
     return fn->name ? fn->name : "the function";
 }
 
-static bool match(Pattern const* pattern, Value value, Environment* environment);
+static bool match(Pattern const* const pattern, Value const value, Environment* const environment);
 
 // A name seen before in the same clause means the same value
-static bool bind(int slot, Value value, Environment* environment)
+static bool bind(int const slot, Value const value, Environment* const environment)
 {
     if (slot < 0)
         return true;
@@ -2658,7 +2657,7 @@ static bool bind(int slot, Value value, Environment* environment)
     return equal(*slot_value, value);
 }
 
-static bool match_subpattern(Subpattern const* subpattern, Value value, Environment* environment)
+static bool match_subpattern(Subpattern const* const subpattern, Value const value, Environment* const environment)
 {
     switch (subpattern->kind)
     {
@@ -2721,7 +2720,7 @@ static bool match_subpattern(Subpattern const* subpattern, Value value, Environm
     return false;
 }
 
-static bool match(Pattern const* pattern, Value value, Environment* environment)
+static bool match(Pattern const* const pattern, Value const value, Environment* const environment)
 {
     if (pattern->verb && value.kind != VALUE_FUNCTION)
         return false;
@@ -2732,7 +2731,7 @@ static bool match(Pattern const* pattern, Value value, Environment* environment)
     return bind(pattern->slot, value, environment);
 }
 
-static bool match_clause(Clause const* clause, size_t base, Environment* environment)
+static bool match_clause(Clause const* const clause, size_t const base, Environment* const environment)
 {
     for (size_t i = 0; i < clause->arity; i++)
         if (!match(&clause->patterns.items[i], stack.items[base + i], environment))
@@ -2740,7 +2739,7 @@ static bool match_clause(Clause const* clause, size_t base, Environment* environ
     return true;
 }
 
-static ClauseIndex* build_index(Clauses const* clauses)
+static ClauseIndex* build_index(Clauses const* const clauses)
 {
     if (clauses->length < 2)
         return NULL;
@@ -2796,7 +2795,7 @@ static ClauseIndex* build_index(Clauses const* clauses)
 
 // The clauses worth trying, or null for all of them. With an index: those whose literal at the indexed input
 // is the value there, and those with no literal there. The others can't match, so the result is the same.
-static ClauseReferences const* candidates(Clauses* clauses, size_t available)
+static ClauseReferences const* candidates(Clauses* const clauses, size_t const available)
 {
     if (!clauses->indexed)
     {
@@ -2818,7 +2817,7 @@ static ClauseReferences const* candidates(Clauses* clauses, size_t available)
 
 // The result is written in its place on the stack: copying it there after the native wrote it elsewhere would
 // read it back right after it was written, and stall
-static void call_native(Function const* fn, Position at)
+static void call_native(Function const* const fn, Position const at)
 {
     Native const* native = &fn->native;
     if (stack.length == stack.capacity)
@@ -2839,7 +2838,7 @@ static void pop_frame(void)
 }
 
 // Tries one clause: its bindings go straight into an Environment, which becomes the frame's if this clause runs
-static void try_clause(Clause const* clause, size_t available, Clause const** best, Environment** best_environment)
+static void try_clause(Clause const* const clause, size_t const available, Clause const** const best, Environment** const best_environment)
 {
     if (clause->arity > available)
         return;
@@ -2862,7 +2861,7 @@ static void try_clause(Clause const* clause, size_t available, Clause const** be
     pending = NULL;
 }
 
-static void invoke(Function* fn, Position at)
+static void invoke(Function* fn, Position const at)
 {
     while (fn->apply)
     {
@@ -2956,7 +2955,7 @@ static void invoke(Function* fn, Position at)
     VECTOR_PUSH(frames, frame);
 }
 
-static Function* accessor(Name const* key)
+static Function* accessor(Name const* const key)
 {
     Name* name = (Name*)key;
     if (!name->accessor)
@@ -3233,7 +3232,7 @@ static void execute(void)
     }
 }
 
-void run_program(char const* source)
+void run_program(char const* const source)
 {
     REC_NAME = intern("rec");
     apply_function = new_function(true);

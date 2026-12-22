@@ -4,14 +4,14 @@
 
 // Nodes live until the program exits: a parser run is short, so nothing is freed.
 
-Node* node_new(NodeKind kind, int line, int column)
+Node* node_new(NodeKind const kind, int const line, int const column)
 {
     Node* node = malloc(sizeof(Node));
     *node = (Node){.kind = kind, .line = line, .column = column};
     return node;
 }
 
-Node* node_text(NodeKind kind, char const* start, int length, int line, int column)
+Node* node_text(NodeKind const kind, char const* const start, int const length, int const line, int const column)
 {
     Node* node = node_new(kind, line, column);
     node->text = malloc((size_t)length + 1);
@@ -20,7 +20,7 @@ Node* node_text(NodeKind kind, char const* start, int length, int line, int colu
     return node;
 }
 
-void node_add(Node* parent, Node* child)
+void node_add(Node* const parent, Node* const child)
 {
     if (parent->count == parent->capacity)
     {
@@ -30,7 +30,7 @@ void node_add(Node* parent, Node* child)
     parent->children[parent->count++] = child;
 }
 
-static void print_children(FILE* out, Node const* node)
+static void print_children(FILE* const out, Node const* const node)
 {
     for (int i = 0; i < node->count; i++)
     {
@@ -39,14 +39,14 @@ static void print_children(FILE* out, Node const* node)
     }
 }
 
-static void print_list(FILE* out, char const* label, Node const* node)
+static void print_list(FILE* const out, char const* const label, Node const* const node)
 {
     fprintf(out, "(%s", label);
     print_children(out, node);
     fputc(')', out);
 }
 
-void node_print(FILE* out, Node const* node)
+void node_print(FILE* const out, Node const* const node)
 {
     if (!node)
     {

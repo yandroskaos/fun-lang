@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include "vm.h"
 
-static char* read_file(char const* path)
+static char* read_file(char const* const path)
 {
     FILE* file = fopen(path, "rb");
     if (!file)
@@ -20,7 +20,7 @@ static char* read_file(char const* path)
     return text;
 }
 
-int main(int argc, char** argv)
+int main(int const argc, char** const argv)
 {
     if (argc != 2)
     {

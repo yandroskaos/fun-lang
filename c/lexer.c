@@ -3,19 +3,19 @@
 #include <string.h>
 #include "lexer.h"
 
-void lexer_init(Lexer* lexer, char const* source)
+void lexer_init(Lexer* const lexer, char const* const source)
 {
     *lexer = (Lexer){.source = source, .position = source, .line = 1, .column = 1};
 }
 
-void lexer_restart(Lexer* lexer, char const* at, int line, int column)
+void lexer_restart(Lexer* const lexer, char const* const at, int const line, int const column)
 {
     lexer->position = at;
     lexer->line = line;
     lexer->column = column;
 }
 
-static void advance(Lexer* lexer)
+static void advance(Lexer* const lexer)
 {
     if (*lexer->position == '\n')
     {
@@ -29,22 +29,22 @@ static void advance(Lexer* lexer)
     lexer->position++;
 }
 
-static bool is_symbol(char character)
+static bool is_symbol(char const character)
 {
     return character != 0 && strchr("<>=+-*/%!&|", character) != NULL;
 }
 
-static bool is_name_start(char character)
+static bool is_name_start(char const character)
 {
     return isalpha((unsigned char)character);
 }
-static bool is_name_char(char character)
+static bool is_name_char(char const character)
 {
     return isalnum((unsigned char)character) || character == '_';
 }
 
 // Spaces, // comments and nested /* */ comments. Returns an error message for an unterminated comment.
-static char const* skip_blank(Lexer* lexer)
+static char const* skip_blank(Lexer* const lexer)
 {
     for (;;)
     {
@@ -90,12 +90,12 @@ static char const* skip_blank(Lexer* lexer)
     }
 }
 
-static Token make_token(Lexer* lexer, TokenKind kind, char const* start, int line, int column)
+static Token make_token(Lexer const* const lexer, TokenKind const kind, char const* const start, int const line, int const column)
 {
     return (Token){.kind = kind, .start = start, .length = (int)(lexer->position - start), .line = line, .column = column};
 }
 
-Token lexer_next(Lexer* lexer)
+Token lexer_next(Lexer* const lexer)
 {
     char const* error = skip_blank(lexer);
     char const* start = lexer->position;
@@ -253,7 +253,7 @@ Token lexer_next(Lexer* lexer)
     return token;
 }
 
-char const* token_kind_name(TokenKind kind)
+char const* token_kind_name(TokenKind const kind)
 {
     switch (kind)
     {

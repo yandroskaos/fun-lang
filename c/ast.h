@@ -65,11 +65,9 @@ struct Node
 };
 typedef struct Node Node;
 
-Node* node_new(NodeKind kind, int line, int column);
-Node* node_text(NodeKind kind, char const* start, int length, int line, int column);
-void node_add(Node* parent, Node* child);
-
+Node* node_new(NodeKind const kind, int const line, int const column);
+Node* node_text(NodeKind const kind, char const* const start, int const length, int const line, int const column);
+void node_add(Node* const parent, Node* const child);
 // Prints a node as an S-expression, on one line
-void node_print(FILE* out, Node const* node);
-
+void node_print(FILE* const out, Node const* const node);
 #endif

@@ -2,12 +2,13 @@
 //   fun-parse file.fun        prints one S-expression per definition
 //   fun-parse -q file.fun     prints nothing, only syntax errors (exit code 1)
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "parser.h"
 
-static char* read_file(char const* path)
+static char* read_file(char const* const path)
 {
     FILE* file = fopen(path, "rb");
     if (!file)
@@ -22,9 +23,9 @@ static char* read_file(char const* path)
     return text;
 }
 
-int main(int argc, char** argv)
+int main(int const argc, char** const argv)
 {
-    int quiet = argc > 1 && strcmp(argv[1], "-q") == 0;
+    bool const quiet = argc > 1 && strcmp(argv[1], "-q") == 0;
     char const* path = argv[quiet ? 2 : 1];
     if (argc < (quiet ? 3 : 2))
     {

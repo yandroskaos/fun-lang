@@ -52,12 +52,9 @@ struct Lexer
 };
 typedef struct Lexer Lexer;
 
-void lexer_init(Lexer* lexer, char const* source);
-Token lexer_next(Lexer* lexer);
-
+void lexer_init(Lexer* const lexer, char const* const source);
+Token lexer_next(Lexer* const lexer);
 // Restart the lexer at a position inside an already scanned token (the token can't span lines)
-void lexer_restart(Lexer* lexer, char const* at, int line, int column);
-
-char const* token_kind_name(TokenKind kind);
-
+void lexer_restart(Lexer* const lexer, char const* const at, int const line, int const column);
+char const* token_kind_name(TokenKind const kind);
 #endif

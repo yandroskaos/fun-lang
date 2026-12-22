@@ -29,24 +29,24 @@ typedef struct Parser Parser;
 // Tokens
 // ---------------------------------------------------------------------------
 
-static Token peek_at(Parser* parser, int i)
+static Token peek_at(Parser* const parser, int const i)
 {
     while (parser->count <= i)
         parser->lookahead[parser->count++] = lexer_next(&parser->lexer);
     return parser->lookahead[i];
 }
 
-static Token peek(Parser* parser)
+static Token peek(Parser* const parser)
 {
     return peek_at(parser, 0);
 }
 
-static bool at(Parser* parser, TokenKind kind)
+static bool at(Parser* const parser, TokenKind const kind)
 {
     return peek(parser).kind == kind;
 }
 
-static Token advance(Parser* parser)
+static Token advance(Parser* const parser)
 {
     Token token = peek(parser);
     parser->lookahead[0] = parser->lookahead[1];
@@ -54,12 +54,12 @@ static Token advance(Parser* parser)
     return token;
 }
 
-static bool text_is(Token token, char const* text)
+static bool text_is(Token const token, char const* const text)
 {
     return (int)strlen(text) == token.length && strncmp(token.start, text, (size_t)token.length) == 0;
 }
 
-static void error_at(Parser* parser, Token token, char const* format, ...)
+static void error_at(Parser* const parser, Token const token, char const* const format, ...)
 {
     printf("line %d, column %d: Syntax error: ", token.line, token.column);
     if (token.kind == TOKEN_ERROR)
@@ -81,7 +81,7 @@ static void error_at(Parser* parser, Token token, char const* format, ...)
     longjmp(parser->on_error, 1);
 }
 
-static Token expect(Parser* parser, TokenKind kind)
+static Token expect(Parser* const parser, TokenKind const kind)
 {
     if (!at(parser, kind))
         error_at(parser, peek(parser), "expected %s", token_kind_name(kind));
@@ -89,14 +89,14 @@ static Token expect(Parser* parser, TokenKind kind)
 }
 
 // In types: does the next token start with c ('<' or '>')?
-static bool at_char(Parser* parser, char character)
+static bool at_char(Parser* const parser, char const character)
 {
     Token token = peek(parser);
     return token.kind == TOKEN_SYMBOL && token.start[0] == character;
 }
 
 // In types: take one '<' or '>' from the next token, splitting it if it is longer (">=>", ">>", "<>")
-static void expect_char(Parser* parser, char character)
+static void expect_char(Parser* const parser, char const character)
 {
     Token token = peek(parser);
     if (!(token.kind == TOKEN_SYMBOL && token.start[0] == character))
@@ -111,7 +111,7 @@ static void expect_char(Parser* parser, char character)
     parser->count = 0;
 }
 
-static Node* token_node(NodeKind kind, Token token)
+static Node* token_node(NodeKind const kind, Token const token)
 {
     return node_text(kind, token.start, token.length, token.line, token.column);
 }
@@ -120,13 +120,13 @@ static Node* token_node(NodeKind kind, Token token)
 // Looking further, with a copy of the lexer
 // ---------------------------------------------------------------------------
 
-static Lexer lexer_at(Token token)
+static Lexer lexer_at(Token const token)
 {
     return (Lexer){.source = token.start, .position = token.start, .line = token.line, .column = token.column};
 }
 
 // After "{": is there a "=>" at this level before the "}" (or ";") that ends it?
-static bool brace_has_arrow(Parser* parser)
+static bool brace_has_arrow(Parser* const parser)
 {
     Lexer lexer = lexer_at(peek(parser));
     int depth = 0;
@@ -167,7 +167,7 @@ static bool brace_has_arrow(Parser* parser)
 }
 
 // At a "<" after a name in a head: is it "<names> :" (generic parameters), rather than an operator named "<"?
-static bool at_generic_parameters(Parser* parser)
+static bool at_generic_parameters(Parser* const parser)
 {
     Token opening = peek(parser);
     if (!(opening.kind == TOKEN_SYMBOL && opening.start[0] == '<'))
@@ -189,14 +189,14 @@ static bool at_generic_parameters(Parser* parser)
 // Grammar
 // ---------------------------------------------------------------------------
 
-static Node* parse_item(Parser* parser, bool allow_repeat);
-static Node* parse_value(Parser* parser);
-static Node* parse_type(Parser* parser);
-static Node* parse_expression(Parser* parser);
-static Node* parse_function(Parser* parser, Token open);
+static Node* parse_item(Parser* const parser, bool const allow_repeat);
+static Node* parse_value(Parser* const parser);
+static Node* parse_type(Parser* const parser);
+static Node* parse_expression(Parser* const parser);
+static Node* parse_function(Parser* const parser, Token const open);
 
 // Literals shared by patterns, values, types and bodies; NULL if the token isn't one
-static Node* parse_literal(Parser* parser)
+static Node* parse_literal(Parser* const parser)
 {
     Token token = peek(parser);
     switch (token.kind)
@@ -219,7 +219,7 @@ static Node* parse_literal(Parser* parser)
 
 // --- Patterns: [items] and (items) -----------------------------------------
 
-static Node* parse_structure_pattern(Parser* parser, NodeKind kind, TokenKind close)
+static Node* parse_structure_pattern(Parser* const parser, NodeKind const kind, TokenKind const close)
 {
     Token open = advance(parser);
     Node* node = node_new(kind, open.line, open.column);
@@ -230,7 +230,7 @@ static Node* parse_structure_pattern(Parser* parser, NodeKind kind, TokenKind cl
 }
 
 // The value of an item, after "=" (or a bare literal or structure)
-static Node* parse_value(Parser* parser)
+static Node* parse_value(Parser* const parser)
 {
     Token token = peek(parser);
     Node* literal = parse_literal(parser);
@@ -247,13 +247,13 @@ static Node* parse_value(Parser* parser)
     }
 }
 
-static bool is_type_name(Node* type, char const* name)
+static bool is_type_name(Node const* const type, char const* const name)
 {
     return type && type->kind == NODE_TYPE_NAME && type->count == 0 && strcmp(type->text, name) == 0;
 }
 
 // name:type=value, every part optional; "p..." when allowed (inside lists and objects)
-static Node* parse_item(Parser* parser, bool allow_repeat)
+static Node* parse_item(Parser* const parser, bool const allow_repeat)
 {
     Token token = peek(parser);
     Node* item = node_new(NODE_ITEM, token.line, token.column);
@@ -332,7 +332,7 @@ static Node* parse_item(Parser* parser, bool allow_repeat)
 
 // --- Types ------------------------------------------------------------------
 
-static Node* parse_type_sequence_until(Parser* parser, TokenKind close_kind, char close_char)
+static Node* parse_type_sequence_until(Parser* const parser, TokenKind const close_kind, char const close_char)
 {
     Token token = peek(parser);
     Node* sequence = node_new(NODE_SEQUENCE, token.line, token.column);
@@ -344,7 +344,7 @@ static Node* parse_type_sequence_until(Parser* parser, TokenKind close_kind, cha
     }
 }
 
-static Node* parse_type_primary(Parser* parser)
+static Node* parse_type_primary(Parser* const parser)
 {
     Token token = peek(parser);
     Node* literal = parse_literal(parser);
@@ -424,7 +424,7 @@ static Node* parse_type_primary(Parser* parser)
     return NULL;
 }
 
-static Node* parse_type(Parser* parser)
+static Node* parse_type(Parser* const parser)
 {
     Node* first = parse_type_primary(parser);
     if (!at(parser, TOKEN_BAR))
@@ -442,7 +442,7 @@ static Node* parse_type(Parser* parser)
 // --- Bodies -----------------------------------------------------------------
 
 // Code until ";" (or "}" too, inside a function literal)
-static Node* parse_body(Parser* parser, bool in_function)
+static Node* parse_body(Parser* const parser, bool const in_function)
 {
     Token token = peek(parser);
     Node* sequence = node_new(NODE_SEQUENCE, token.line, token.column);
@@ -452,7 +452,7 @@ static Node* parse_body(Parser* parser, bool in_function)
 }
 
 // After "{": clauses (patterns => body ; ...) if there is a "=>", otherwise a block with no inputs
-static Node* parse_function(Parser* parser, Token open)
+static Node* parse_function(Parser* const parser, Token const open)
 {
     if (!brace_has_arrow(parser))
     {
@@ -486,7 +486,7 @@ static Node* parse_function(Parser* parser, Token open)
     return fn;
 }
 
-static Node* parse_expression(Parser* parser)
+static Node* parse_expression(Parser* const parser)
 {
     Token token = peek(parser);
     Node* literal = parse_literal(parser);
@@ -599,7 +599,7 @@ static Node* parse_expression(Parser* parser)
 // --- Top level --------------------------------------------------------------
 
 // head => body ;   or   head ;
-static Node* parse_top_level(Parser* parser)
+static Node* parse_top_level(Parser* const parser)
 {
     Token start = peek(parser);
     Node* head = node_new(NODE_SEQUENCE, start.line, start.column);
@@ -627,7 +627,7 @@ static Node* parse_top_level(Parser* parser)
     return clause;
 }
 
-Node* parse_program(char const* source)
+Node* parse_program(char const* const source)
 {
     Parser parser = {0};
     lexer_init(&parser.lexer, source);
