@@ -129,4 +129,5 @@ When a definition has no type, its inputs come from its patterns and its result 
 ## Implementations
 
 - `c/` and `cpp/`: the lexer and LL parser in C and in C++23. They print the same syntax tree and share the tests in `c/tests/`.
+- `cpp/` also has a port of the VM: `cpp/fun file.fun`. It must print exactly what the JavaScript VM prints, and `cpp/test.sh` checks that on every program in `js/tests/`. It builds the prelude in from `js/prelude.fun`.
 - `js/`: the same parser in JavaScript, and a VM that runs programs: `node js/fun.js file.fun` runs `main`. Bodies compile to flat instructions, and frames give real tail calls. Patterns, repeated names, input types, specificity (with ambiguity errors), builders and their marks, spreads, accessors, verbs in patterns, closures and `rec` all run. Signatures and result types are promises, which the VM skips until a checker exists. The built-in verbs are declared in `js/prelude.fun`, natives included. Tests: `node js/test.js`, which also plays `10-tictactoe.fun` against the computer.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Parser tests, shared with the C port: every design sketch must parse, and ../c/tests/NAME.fun must print
+# Parser and VM tests. The parser tests are shared with the C port: every design sketch must parse, and ../c/tests/NAME.fun must print
 # ../c/tests/NAME.out (files starting with "error-" must also fail with exit code 1).
 # When the C port is built, both must print the same tree for every sketch.
 cd "$(dirname "$0")"
@@ -20,6 +20,23 @@ for f in ../c/tests/*.fun; do
         pass=$((pass+1))
     else
         echo "FAIL $f"; fail=$((fail+1))
+    fi
+done
+# The VM: the programs in ../js/tests (and the tic-tac-toe sketch) must print what the JavaScript VM prints
+for f in ../js/tests/*.fun ../design/10-tictactoe.fun; do
+    name=$(basename "$f" .fun)
+    input=../js/tests/$name.in
+    [ -f "$input" ] || input=/dev/null
+    out=$(./fun "$f" < "$input" | tr -d '\r'); status=$?
+    case "$name" in
+        error-*) want=1 ;;
+        *) want=0 ;;
+    esac
+    ./fun "$f" < "$input" > /dev/null; status=$?
+    if [ "$status" -eq "$want" ] && [ "$out" = "$(tr -d '\r' < ../js/tests/$name.out)" ]; then
+        pass=$((pass+1))
+    else
+        echo "FAIL vm $f"; fail=$((fail+1))
     fi
 done
 echo "$pass passed, $fail failed"

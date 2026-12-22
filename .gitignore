@@ -22,3 +22,6 @@ cpp/fun-parse
 !js/test.js
 !js/prelude.fun
 !js/tests/*.fun
+cpp/fun
+cpp/prelude.inc
+cpp/prof/
