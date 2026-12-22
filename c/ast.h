@@ -36,6 +36,7 @@ typedef enum {
     N_FCLAUSE,      // patterns => body    a: patterns (N_SEQ); b: body (N_SEQ)
     N_BLOCK,        // {...} without =>: code with no inputs; kids: the code
     N_TYPED,        // :type=value in a body (a typed anonymous literal): a: type; b: value
+    N_BIND,         // -> p  or  -> <p q>: binds values from the stack, until the end of the body or bracket; kids: items
 
     // Types
     N_TNAME,        // number, a, tree<t>  text: the name; kids: type arguments

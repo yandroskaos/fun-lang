@@ -847,7 +847,7 @@ struct Sub {
 
 typedef enum {
     OP_PUSH, OP_LOCAL, OP_WORD, OP_QLOCAL, OP_QNAME, OP_APPLY, OP_ACCESS, OP_SPREAD, OP_MARK, OP_LIST,
-    OP_OBJ_BEGIN, OP_OBJ_SPREAD, OP_OBJ_TAG, OP_FIELD, OP_OBJ_END, OP_CLOSURE
+    OP_OBJ_BEGIN, OP_OBJ_SPREAD, OP_OBJ_TAG, OP_FIELD, OP_OBJ_END, OP_CLOSURE, OP_BIND
 } Op;
 
 typedef struct {
@@ -856,6 +856,7 @@ typedef struct {
     Value value;                 // Push
     const Name *sym;             // Local, Word, QLocal, QName, Access, Field: the name
     Clauses *clauses;            // Closure
+    Patterns *bind;              // Bind: the patterns after ->, matched against the top values
     uint32_t depth, slot;        // Local, QLocal: how many Envs up the name is bound, and its slot there
     bool verb;                   // Local, QLocal: bound with '
     bool move;                   // Local: the last read of the name, which hands the value over instead of sharing it
@@ -923,6 +924,8 @@ typedef struct Scope {
     NameList names;
     VEC(bool) verbs;
     VEC(bool) captured;          // read by a literal inside the clause: every read shares the value
+    const Node *arrow;           // while compiling -> : the names before fresh can't be bound again
+    size_t fresh;
     int eq_count;                // names bound again: each repetition is an equality
     Clauses *owner;              // the literal the clause belongs to (null at the top level)
     struct Scope *parent;
@@ -937,6 +940,8 @@ static int scope_find(const Scope *s, const Name *name) {
 // The slot for a name a pattern binds: a name bound again in the same clause means the same value
 static int scope_bind(Scope *s, const Name *name, bool verb) {
     int slot = scope_find(s, name);
+    if (slot >= 0 && s->arrow && (size_t)slot < s->fresh)
+        fail(s->arrow, "%s is already bound in this clause, so -> can't bind it again", name->text);
     if (slot >= 0) {
         s->eq_count++;
         return slot;
@@ -945,6 +950,11 @@ static int scope_bind(Scope *s, const Name *name, bool verb) {
     VEC_PUSH(s->verbs, verb);
     VEC_PUSH(s->captured, false);
     return (int)s->names.len - 1;
+}
+
+// The names -> bound inside a builder end with it: their slots stay, but no name finds them
+static void scope_hide(Scope *s, size_t from) {
+    for (size_t k = from; k < s->names.len; k++) s->names.items[k] = NULL;
 }
 
 // Where a name used in a body is bound: how many Envs up, and in which slot. False for a global.
@@ -1201,14 +1211,30 @@ static void compile_expr(const Node *n, Code *code, Scope *s) {
         case N_SPREAD:
             VEC_PUSH(*code, ins(OP_SPREAD, n));
             return;
-        case N_LIST:
+        case N_LIST: {
+            size_t names = s->names.len;
             VEC_PUSH(*code, ins(OP_MARK, n));
             for (int k = 0; k < n->count; k++) compile_expr(n->kids[k], code, s);
             VEC_PUSH(*code, ins(OP_LIST, n));
+            scope_hide(s, names);
             return;
-        case N_OBJECT:
+        }
+        case N_OBJECT: {
+            size_t names = s->names.len;
             compile_object_builder(n, code, s);
+            scope_hide(s, names);
             return;
+        }
+        case N_BIND: {               // the values go into new slots of this clause's Env: no closure, no call
+            Ins i = ins(OP_BIND, n);
+            i.bind = xcalloc(sizeof(Patterns));
+            s->arrow = n;
+            s->fresh = s->names.len;
+            for (int k = 0; k < n->count; k++) VEC_PUSH(*i.bind, compile_pattern(n->kids[k], s));
+            s->arrow = NULL;
+            VEC_PUSH(*code, i);
+            return;
+        }
         case N_FUNC:
         case N_BLOCK: {
             Ins i = ins(OP_CLOSURE, n);
@@ -2367,6 +2393,19 @@ static void execute(void) {
                 floor_ = VEC_LAST(marks);
                 marks.len--;
                 push(obj_value(o));
+                break;
+            }
+            case OP_BIND: {                     // -> p: the top values, bound by patterns into this clause's Env
+                size_t n = i->bind->len;
+                if (stack.len - floor_ < n) {
+                    if (stack.len >= n) error(i->at, "-> takes values from below the builder's mark");
+                    error(i->at, "-> needs %zu value%s, found %s", n, n == 1 ? "" : "s", describe_top(n));
+                }
+                size_t base = stack.len - n;
+                for (size_t k = 0; k < n; k++)
+                    if (!match(&i->bind->items[k], stack.items[base + k], f->env))
+                        error(i->at, "%s doesn't match the pattern after ->", describe_top(n));
+                stack.len = base;
                 break;
             }
             case OP_CLOSURE: {

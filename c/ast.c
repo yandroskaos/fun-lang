@@ -106,6 +106,7 @@ void node_print(FILE *out, const Node *n) {
             fputc(')', out);
             break;
         case N_BLOCK:   print_list(out, "block", n); break;
+        case N_BIND:    print_list(out, "->", n); break;
         case N_TYPED:
             fputs("(typed :", out); node_print(out, n->a);
             fputs(" =", out); node_print(out, n->b);

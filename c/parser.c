@@ -424,8 +424,26 @@ static Node *parse_expr(Parser *p) {
         return lit;
 
     switch (t.kind) {
-        case T_ID:
         case T_SYM:
+            if (text_is(t, "->")) {     // -> p  or  -> <p q ...>: patterns, binding values from the stack
+                advance(p);
+                Node *n = node_new(N_BIND, t.line, t.col);
+                if (at_char(p, '<')) {
+                    expect_char(p, '<');
+                    if (at_char(p, '>')) error_at(p, peek(p), "-> needs a pattern");
+                    while (!at_char(p, '>')) {
+                        if (at(p, T_SEMI) || at(p, T_EOF)) error_at(p, peek(p), "expected '>'");
+                        node_add(n, parse_item(p, 0));
+                    }
+                    expect_char(p, '>');
+                } else {
+                    node_add(n, parse_item(p, 0));
+                }
+                return n;
+            }
+            advance(p);
+            return token_node(N_NAME, t);
+        case T_ID:
             advance(p);
             return token_node(N_NAME, t);
         case T_DOT:
