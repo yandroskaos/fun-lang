@@ -14,6 +14,12 @@
 // is reachable from the stack, the frames, the builders and the Env being bound into. Top-level verbs and the
 // literals in the code are permanent: never collected. The code itself is never freed.
 //
+// Value semantics: a list or an object never changes. An update is in place when nothing else can see it: an
+// object not marked shared has exactly one reference. Every way a second one appears marks it shared, for good:
+// reading a name before its last use (bodies are straight-line, so the last read is known when compiling, and it
+// moves the value), reading a name a closure holds, binding a value under two names (a=b), putting a value inside a
+// list, an object or a builder, and taking a view of a list.
+//
 // A call's Env is the exception: only a closure can hold an Env, so one no closure captured is freed as soon as its
 // frame ends, still warm in the cache. A captured Env joins the heap. An Env's parent is a closure's Env, so it
 // joined the heap when that closure was made.
@@ -242,6 +248,7 @@ typedef struct GcObj {
     bool marked;
     bool permanent;      // never collected, and holds nothing collectable
     bool listed;         // in the heap's list; an Env no closure captured isn't
+    bool shared;         // a list or object something else may see: updates copy it. It never goes back.
 } GcObj;
 
 typedef struct Str Str;
@@ -302,7 +309,7 @@ struct Obj {
     GcObj h;
     const Tag *tag;
     Field *fields;       // in key order
-    uint32_t count;
+    uint32_t count, cap;
 };
 
 static const Value *obj_find(const Obj *o, const Name *key) {
@@ -389,6 +396,7 @@ static void gc_init(GcObj *o, GcType type, bool permanent) {
     o->marked = false;
     o->permanent = permanent;
     o->listed = false;
+    o->shared = false;
     o->next = NULL;
     if (!permanent) heap_link(o);
 }
@@ -417,6 +425,7 @@ static List *list_slice(const List *l, size_t from, size_t to) {
     List *v = pool_get(&list_pool);
     gc_init(&v->h, G_LIST, false);
     v->base = l->base;
+    ((List *)l->base)->h.shared = true;       // the view sees its items
     v->items = NULL;
     v->begin = l->begin + (uint32_t)from;
     v->end = l->begin + (uint32_t)to;
@@ -428,8 +437,29 @@ static Obj *new_obj(void) {
     gc_init(&o->h, G_OBJ, false);
     o->tag = NULL;
     o->fields = NULL;
-    o->count = 0;
+    o->count = o->cap = 0;
     return o;
+}
+
+// Sets a field of an object being built, or of one no one else can see
+static void obj_set(Obj *o, const Name *key, Value v) {
+    for (uint32_t i = 0; i < o->count; i++) {
+        if (o->fields[i].key == key) {
+            o->fields[i].value = v;
+            return;
+        }
+    }
+    if (o->count == o->cap) {
+        o->cap = o->cap ? o->cap * 2 : 4;
+        o->fields = xrealloc(o->fields, sizeof(Field) * o->cap);
+    }
+    o->fields[o->count++] = (Field){key, v};
+}
+
+// A second reference to v is made: from now on, an update copies it
+static void share(Value v) {
+    if (v.kind == V_LIST) v.l->h.shared = true;
+    else if (v.kind == V_OBJ) v.o->h.shared = true;
 }
 
 static Fn *new_fn(bool permanent) {
@@ -753,6 +783,7 @@ typedef struct {
     Clauses *clauses;            // Closure
     uint32_t depth, slot;        // Local, QLocal: how many Envs up the name is bound, and its slot there
     bool verb;                   // Local, QLocal: bound with '
+    bool move;                   // Local: the last read of the name, which hands the value over instead of sharing it
 } Ins;
 
 typedef VEC(Ins) Code;
@@ -816,6 +847,7 @@ static bool literal_value(const Node *n, bool permanent, Value *out) {
 typedef struct Scope {
     NameList names;
     VEC(bool) verbs;
+    VEC(bool) captured;          // read by a literal inside the clause: every read shares the value
     int eq_count;                // names bound again: each repetition is an equality
     Clauses *owner;              // the literal the clause belongs to (null at the top level)
     struct Scope *parent;
@@ -836,6 +868,7 @@ static int scope_bind(Scope *s, const Name *name, bool verb) {
     }
     VEC_PUSH(s->names, name);
     VEC_PUSH(s->verbs, verb);
+    VEC_PUSH(s->captured, false);
     return (int)s->names.len - 1;
 }
 
@@ -847,6 +880,7 @@ static bool resolve(const Scope *s, const Name *name, Ins *i) {
         int k = scope_find(t, name);
         if (k < 0) continue;
         for (const Scope *u = s; u != t; u = u->parent) u->owner->captures = true;
+        if (t != s) ((Scope *)t)->captured.items[k] = true;
         i->depth = depth;
         i->slot = (uint32_t)k;
         i->verb = t->verbs.items[k];
@@ -975,9 +1009,21 @@ static Clause compile_clause(Node *const *items, int count, Node *const *body, i
     c.rec_slot = literal && scope_find(&s, REC) < 0 ? scope_bind(&s, REC, true) : -1;   // a pattern's rec wins
     for (int i = 0; i < body_count; i++) compile_expr(body[i], &c.code, &s);
     c.slots = (uint32_t)s.names.len;
+    // The last read of each name moves the value: the body is straight-line code, so nothing reads it after
+    for (uint32_t k = 0; k < c.slots; k++) {
+        if (s.captured.items[k]) continue;
+        for (size_t j = c.code.len; j-- > 0;) {
+            Ins *x = &c.code.items[j];
+            if (x->op == OP_LOCAL && x->depth == 0 && x->slot == k) {
+                x->move = true;
+                break;
+            }
+        }
+    }
     c.at = (Pos){at->line, at->col};
     free(s.names.items);
     free(s.verbs.items);
+    free(s.captured.items);
     return c;
 }
 
@@ -1396,6 +1442,7 @@ typedef struct {
 
 typedef struct {
     const Tag *tag, *spread_tag;
+    Obj *base;                   // (o... ): the first spread, when no one else sees it, becomes the object built
     Fields spread, fields;
 } Builder;
 
@@ -1539,6 +1586,11 @@ static int native_set_at(const Value *a, Value *out, const void *data) {
     size_t n = list_len(l);
     double i = a[1].d;
     if (i < 0 || i >= (double)n || i != floor(i)) return NATIVE_NO_MATCH;
+    share(a[2]);                                  // it goes inside the list
+    if (l->base == l && !l->h.shared) {           // no one else sees it: in place, and the result is the list itself
+        l->items[(size_t)i] = a[2];
+        return NATIVE_VALUE;
+    }
     Value *items = xmalloc(sizeof(Value) * n);
     memcpy(items, list_at(l, 0), sizeof(Value) * n);
     items[(size_t)i] = a[2];
@@ -1752,7 +1804,8 @@ static bool match_sub(const Sub *s, Value v, Env *b) {
     switch (s->kind) {
         case S_LIT:
             return equal(s->lit, v);
-        case S_ALIAS:
+        case S_ALIAS:                    // the same value under two names
+            share(v);
             return bind(s->alias_slot, v, b);
         case S_LIST: {
             if (v.kind != V_LIST) return false;
@@ -1782,6 +1835,7 @@ static bool match_sub(const Sub *s, Value v, Env *b) {
             Obj *rest = new_obj();
             rest->tag = s->tag ? NULL : o->tag;
             rest->fields = xmalloc(sizeof(Field) * (o->count ? o->count : 1));
+            rest->cap = o->count;
             for (uint32_t i = 0; i < o->count; i++)
                 if (!sub_field(s, o->fields[i].key)) rest->fields[rest->count++] = o->fields[i];
             return bind(s->rest.slot, obj_value(rest), b);
@@ -1985,6 +2039,7 @@ static void collect(void) {
         if (frames.items[i].env) VEC_PUSH(work, &frames.items[i].env->h);
     for (size_t i = 0; i < builders.len; i++) {
         const Builder *b = &builders.items[i];
+        if (b->base) VEC_PUSH(work, &b->base->h);
         for (size_t k = 0; k < b->spread.len; k++) work_value(&work, b->spread.items[k].value);
         for (size_t k = 0; k < b->fields.len; k++) work_value(&work, b->fields.items[k].value);
     }
@@ -2015,8 +2070,12 @@ static void execute(void) {
                 Env *e = f->env;
                 for (uint32_t d = i->depth; d; d--) e = e->parent;
                 Value v = *env_slot(e, i->slot);
-                if (i->verb) invoke(v.f, i->at);
-                else push(v);
+                if (i->verb) {
+                    invoke(v.f, i->at);
+                } else {
+                    if (!i->move) share(v);
+                    push(v);
+                }
                 break;
             }
             case OP_WORD: {                     // a global verb
@@ -2074,6 +2133,7 @@ static void execute(void) {
                 size_t n = stack.len - floor_;
                 Value *items = xmalloc(sizeof(Value) * (n ? n : 1));
                 memcpy(items, stack.items + floor_, sizeof(Value) * n);
+                for (size_t k = 0; k < n; k++) share(items[k]);
                 stack.len = floor_;
                 floor_ = VEC_LAST(marks);
                 marks.len--;
@@ -2091,6 +2151,7 @@ static void execute(void) {
                 }
                 Builder *b = &builders.items[builders.len++];
                 b->tag = b->spread_tag = NULL;
+                b->base = NULL;
                 b->spread.len = b->fields.len = 0;
                 break;
             }
@@ -2098,7 +2159,14 @@ static void execute(void) {
                 Value v = pop(i->at);
                 if (v.kind != V_OBJ) error(i->at, "only objects can be spread here, found %s", show(v, false));
                 Builder *b = &VEC_LAST(builders);
-                for (uint32_t k = 0; k < v.o->count; k++) set_field(&b->spread, v.o->fields[k].key, v.o->fields[k].value);
+                if (!b->base && b->spread.len == 0 && !v.o->h.shared) {
+                    b->base = v.o;                          // the first spread, and no one else sees it: built on
+                } else if (b->base) {
+                    for (uint32_t k = 0; k < v.o->count; k++) obj_set(b->base, v.o->fields[k].key, v.o->fields[k].value);
+                } else {
+                    for (uint32_t k = 0; k < v.o->count; k++)
+                        set_field(&b->spread, v.o->fields[k].key, v.o->fields[k].value);
+                }
                 if (v.o->tag) b->spread_tag = v.o->tag;
                 break;
             }
@@ -2117,6 +2185,7 @@ static void execute(void) {
             case OP_FIELD: {
                 size_t left = stack.len - floor_;
                 if (left != 1) error(i->at, "%s= must leave one value, it left %zu", i->sym->text, left);
+                share(VEC_LAST(stack));                    // it goes inside the object
                 set_field(&VEC_LAST(builders).fields, i->sym, VEC_LAST(stack));
                 stack.len--;
                 break;
@@ -2124,15 +2193,24 @@ static void execute(void) {
             case OP_OBJ_END: {
                 Builder *b = &VEC_LAST(builders);
                 builders.len--;
-                Obj *o = new_obj();
+                Obj *o;
+                if (b->base) {                              // written keys win, set on the object spread first
+                    o = b->base;
+                    for (size_t k = 0; k < b->fields.len; k++) obj_set(o, b->fields.items[k].key, b->fields.items[k].value);
+                    b->base = NULL;
+                } else {
+                    o = new_obj();
+                    Fields all = {0};
+                    all.cap = b->spread.len + b->fields.len;
+                    all.items = xmalloc(sizeof(Field) * (all.cap ? all.cap : 1));
+                    for (size_t k = 0; k < b->spread.len; k++) all.items[all.len++] = b->spread.items[k];
+                    for (size_t k = 0; k < b->fields.len; k++)
+                        set_field(&all, b->fields.items[k].key, b->fields.items[k].value);
+                    o->fields = all.items;
+                    o->count = (uint32_t)all.len;
+                    o->cap = (uint32_t)all.cap;
+                }
                 o->tag = b->tag ? b->tag : b->spread_tag;
-                Fields all = {0};
-                all.cap = b->spread.len + b->fields.len;
-                all.items = xmalloc(sizeof(Field) * (all.cap ? all.cap : 1));
-                for (size_t k = 0; k < b->spread.len; k++) all.items[all.len++] = b->spread.items[k];
-                for (size_t k = 0; k < b->fields.len; k++) set_field(&all, b->fields.items[k].key, b->fields.items[k].value);
-                o->fields = all.items;
-                o->count = (uint32_t)all.len;
                 floor_ = VEC_LAST(marks);
                 marks.len--;
                 push(obj_value(o));
