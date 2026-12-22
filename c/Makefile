@@ -1,18 +1,32 @@
 CC ?= gcc
 CFLAGS ?= -std=c11 -Wall -Wextra -O2
 
-OBJ = lexer.o ast.o parser.o main.o
+PARSE_OBJ = lexer.o ast.o parser.o main.o
+FUN_OBJ = lexer.o ast.o parser.o vm.o fun.o
+HEADERS = lexer.h ast.h parser.h vm.h
 
-fun-parse: $(OBJ)
-	$(CC) $(CFLAGS) -o $@ $(OBJ)
+all: fun-parse fun
 
-%.o: %.c lexer.h ast.h parser.h
+fun-parse: $(PARSE_OBJ)
+	$(CC) $(CFLAGS) -o $@ $(PARSE_OBJ)
+
+fun: $(FUN_OBJ)
+	$(CC) $(CFLAGS) -o $@ $(FUN_OBJ) -lm
+
+# The prelude is shared with the JavaScript and C++ VMs: built in as a string literal, a line per line
+prelude.inc: ../js/prelude.fun
+	sh embed.sh $< > $@
+
+vm.o: vm.c prelude.inc $(HEADERS)
+	$(CC) $(CFLAGS) -c vm.c
+
+%.o: %.c $(HEADERS)
 	$(CC) $(CFLAGS) -c $<
 
-test: fun-parse
+test: all
 	./test.sh
 
 clean:
-	rm -f $(OBJ) fun-parse fun-parse.exe
+	rm -f *.o prelude.inc fun-parse fun fun-parse.exe fun.exe
 
-.PHONY: test clean
+.PHONY: all test clean

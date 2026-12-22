@@ -17,6 +17,8 @@ test*.js
 !c/tests/*.fun
 c/*.o
 c/fun-parse
+c/fun
+c/prelude.inc
 cpp/*.o
 cpp/fun-parse
 !js/test.js

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -328,12 +329,34 @@ bool equal(const Value &a, const Value &b) {
     return a.fn() == b.fn();
 }
 
-// As JavaScript prints numbers: 120, 3.14159, 0.30000000000000004
+// As JavaScript prints numbers: 120, 3.14159, 0.30000000000000004, 100000000000000000000, 1e+21, 0.00001, 1e-7
 std::string format_number(double d) {
     if (std::isnan(d)) return "NaN";
     if (std::isinf(d)) return d > 0 ? "Infinity" : "-Infinity";
     if (d == 0) return "0";
-    return std::format("{}", d);
+    // The fewest digits that read back as the same number, as d.ddde±x
+    char buf[64];
+    auto end = std::to_chars(buf, buf + sizeof buf, std::fabs(d), std::chars_format::scientific).ptr;
+    std::string_view sci(buf, static_cast<std::size_t>(end - buf));
+    std::size_t e_at = sci.find('e');
+    std::string digits;
+    for (char c : sci.substr(0, e_at))
+        if (c != '.') digits += c;
+    int n = std::stoi(std::string(sci.substr(e_at + 1))) + 1;   // where the decimal point goes, counted in digits
+    int k = static_cast<int>(digits.size());
+    std::string out = d < 0 ? "-" : "";
+    if (k <= n && n <= 21) {
+        out += digits + std::string(static_cast<std::size_t>(n - k), '0');
+    } else if (0 < n && n <= 21) {
+        out += digits.substr(0, static_cast<std::size_t>(n)) + "." + digits.substr(static_cast<std::size_t>(n));
+    } else if (-6 < n && n <= 0) {
+        out += "0." + std::string(static_cast<std::size_t>(-n), '0') + digits;
+    } else {
+        out += digits.substr(0, 1);
+        if (k > 1) out += "." + digits.substr(1);
+        out += std::format("e{}{}", n - 1 >= 0 ? '+' : '-', std::abs(n - 1));
+    }
+    return out;
 }
 
 std::string quote(const std::string &s) {
