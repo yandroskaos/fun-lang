@@ -131,6 +131,38 @@ first candidate is arithmetic: `$( a * a + b * b )` holds only names, numbers an
 comparison operators with the usual precedence, and becomes `a a * b b * +`. It waits until a large program shows
 that formulas still read badly with `->`.
 
+## Optimizing Core
+
+A Core program is a concatenation, so an equivalence between two sequences holds wherever they appear: if
+`swap swap` is nothing, it can be deleted anywhere, with no analysis of the code around it. Optimizing becomes
+rewriting with algebraic laws. Roughly from cheap to powerful:
+
+1. **Peephole laws**, purely local: `swap swap` and `dup drop` are nothing; `x drop` is nothing when `x` is a
+   literal or a local; `over over` is `2dup`; `1 +` is `inc`; `swap +` is `+` for numbers, which needs the
+   types.
+2. **Constant folding:** `2 3 +` is `5` and `[1 2] 0 get` is `1`, safe because values are immutable.
+3. **Inlining quotations:** `[f] call` is `f`, `true [a] [b] choose` is `a`, and `map` with a known quotation
+   becomes a loop with it inlined. Every Fun literal, `if` and closure is a quotation in Core, so this matters most.
+4. **Superinstructions:** frequent sequences (`dup *`, `local k get`) become one VM instruction, chosen from
+   profiles, to cut dispatch.
+5. **Stack caching** (Ertl): the top one to three items live in registers, not memory.
+6. **No stack at all:** every Core word has a known stack effect, so a straight block can become a dataflow graph
+   where each value is a node. The stack disappears and ordinary optimizations apply: common subexpressions, dead
+   code, register allocation. This is how Factor compiles, and it's the way to native code.
+7. **Fusion**, valid because values are immutable: `'f map 'g map` is `{f g} map`, with no list in between.
+
+**Effects limit reordering.** `show` and `read` can't be moved, duplicated or dropped, so Core marks which words
+are pure. **Laws that need types**, such as commutativity or skipping checks, run after the type layer, which is
+where the specialized instructions come from.
+
+**The optimizer is a layer too:** a translation from Core to Core, written in Fun as rewrite clauses over code as
+data, one law per clause, with the most-specific rule choosing which applies:
+
+```
+[swap swap rest...] opt => rest opt ;
+[dup drop rest...]  opt => rest opt ;
+```
+
 ## Open questions
 
 - **How small can Core be** and still run Fun fast? Which tests and list operations are primitive, and which are
