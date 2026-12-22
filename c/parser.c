@@ -9,6 +9,7 @@
 // one character and the lexer restarts right after it, so "swap:<u t>=>" and "tree<maybe<t>>" work.
 
 #include <setjmp.h>
+#include <stdbool.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,7 +41,7 @@ static Token peek(Parser* parser)
     return peek_at(parser, 0);
 }
 
-static int at(Parser* parser, TokenKind kind)
+static bool at(Parser* parser, TokenKind kind)
 {
     return peek(parser).kind == kind;
 }
@@ -53,7 +54,7 @@ static Token advance(Parser* parser)
     return token;
 }
 
-static int text_is(Token token, char const* text)
+static bool text_is(Token token, char const* text)
 {
     return (int)strlen(text) == token.length && strncmp(token.start, text, (size_t)token.length) == 0;
 }
@@ -88,7 +89,7 @@ static Token expect(Parser* parser, TokenKind kind)
 }
 
 // In types: does the next token start with c ('<' or '>')?
-static int at_char(Parser* parser, char character)
+static bool at_char(Parser* parser, char character)
 {
     Token token = peek(parser);
     return token.kind == TOKEN_SYMBOL && token.start[0] == character;
@@ -125,7 +126,7 @@ static Lexer lexer_at(Token token)
 }
 
 // After "{": is there a "=>" at this level before the "}" (or ";") that ends it?
-static int brace_has_arrow(Parser* parser)
+static bool brace_has_arrow(Parser* parser)
 {
     Lexer lexer = lexer_at(peek(parser));
     int depth = 0;
@@ -145,20 +146,20 @@ static int brace_has_arrow(Parser* parser)
                 break;
             case TOKEN_RIGHT_BRACE:
                 if (depth == 0)
-                    return 0;
+                    return false;
                 depth--;
                 break;
             case TOKEN_SEMICOLON:
                 if (depth == 0)
-                    return 0;
+                    return false;
                 break;
             case TOKEN_ARROW:
                 if (depth == 0)
-                    return 1;
+                    return true;
                 break;
             case TOKEN_END_OF_FILE:
             case TOKEN_ERROR:
-                return 0;
+                return false;
             default:
                 break;
         }
@@ -166,20 +167,20 @@ static int brace_has_arrow(Parser* parser)
 }
 
 // At a "<" after a name in a head: is it "<names> :" (generic parameters), rather than an operator named "<"?
-static int at_generic_parameters(Parser* parser)
+static bool at_generic_parameters(Parser* parser)
 {
     Token opening = peek(parser);
     if (!(opening.kind == TOKEN_SYMBOL && opening.start[0] == '<'))
-        return 0;
+        return false;
     Lexer lexer = lexer_at(opening);
     lexer_restart(&lexer, opening.start + 1, opening.line, opening.column + 1);
     Token token = lexer_next(&lexer);
     if (token.kind != TOKEN_IDENTIFIER)
-        return 0;
+        return false;
     while (token.kind == TOKEN_IDENTIFIER)
         token = lexer_next(&lexer);
     if (!(token.kind == TOKEN_SYMBOL && token.start[0] == '>'))
-        return 0;
+        return false;
     lexer_restart(&lexer, token.start + 1, token.line, token.column + 1);
     return lexer_next(&lexer).kind == TOKEN_COLON;
 }
@@ -188,7 +189,7 @@ static int at_generic_parameters(Parser* parser)
 // Grammar
 // ---------------------------------------------------------------------------
 
-static Node* parse_item(Parser* parser, int allow_repeat);
+static Node* parse_item(Parser* parser, bool allow_repeat);
 static Node* parse_value(Parser* parser);
 static Node* parse_type(Parser* parser);
 static Node* parse_expression(Parser* parser);
@@ -223,7 +224,7 @@ static Node* parse_structure_pattern(Parser* parser, NodeKind kind, TokenKind cl
     Token open = advance(parser);
     Node* node = node_new(kind, open.line, open.column);
     while (!at(parser, close))
-        node_add(node, parse_item(parser, 1));
+        node_add(node, parse_item(parser, true));
     advance(parser);
     return node;
 }
@@ -246,13 +247,13 @@ static Node* parse_value(Parser* parser)
     }
 }
 
-static int is_type_name(Node* type, char const* name)
+static bool is_type_name(Node* type, char const* name)
 {
     return type && type->kind == NODE_TYPE_NAME && type->count == 0 && strcmp(type->text, name) == 0;
 }
 
 // name:type=value, every part optional; "p..." when allowed (inside lists and objects)
-static Node* parse_item(Parser* parser, int allow_repeat)
+static Node* parse_item(Parser* parser, bool allow_repeat)
 {
     Token token = peek(parser);
     Node* item = node_new(NODE_ITEM, token.line, token.column);
@@ -441,7 +442,7 @@ static Node* parse_type(Parser* parser)
 // --- Bodies -----------------------------------------------------------------
 
 // Code until ";" (or "}" too, inside a function literal)
-static Node* parse_body(Parser* parser, int in_function)
+static Node* parse_body(Parser* parser, bool in_function)
 {
     Token token = peek(parser);
     Node* sequence = node_new(NODE_SEQUENCE, token.line, token.column);
@@ -471,10 +472,10 @@ static Node* parse_function(Parser* parser, Token open)
         {
             if (at(parser, TOKEN_SEMICOLON) || at(parser, TOKEN_RIGHT_BRACE))
                 error_at(parser, peek(parser), "every clause of a function with several clauses needs '=>'");
-            node_add(clause->first, parse_item(parser, 0));
+            node_add(clause->first, parse_item(parser, false));
         }
         advance(parser);
-        clause->second = parse_body(parser, 1);
+        clause->second = parse_body(parser, true);
         node_add(fn, clause);
         if (at(parser, TOKEN_SEMICOLON))
             advance(parser);
@@ -508,13 +509,13 @@ static Node* parse_expression(Parser* parser)
                     {
                         if (at(parser, TOKEN_SEMICOLON) || at(parser, TOKEN_END_OF_FILE))
                             error_at(parser, peek(parser), "expected '>'");
-                        node_add(node, parse_item(parser, 0));
+                        node_add(node, parse_item(parser, false));
                     }
                     expect_char(parser, '>');
                 }
                 else
                 {
-                    node_add(node, parse_item(parser, 0));
+                    node_add(node, parse_item(parser, false));
                 }
                 return node;
             }
@@ -606,7 +607,7 @@ static Node* parse_top_level(Parser* parser)
     {
         if (at(parser, TOKEN_END_OF_FILE))
             error_at(parser, peek(parser), "expected '=>' or ';'");
-        node_add(head, parse_item(parser, 0));
+        node_add(head, parse_item(parser, false));
     }
     if (head->count == 0)
         error_at(parser, peek(parser), "expected a definition");
@@ -621,7 +622,7 @@ static Node* parse_top_level(Parser* parser)
     advance(parser);
     Node* clause = node_new(NODE_CLAUSE, start.line, start.column);
     clause->first = head;
-    clause->second = parse_body(parser, 0);
+    clause->second = parse_body(parser, false);
     expect(parser, TOKEN_SEMICOLON);
     return clause;
 }

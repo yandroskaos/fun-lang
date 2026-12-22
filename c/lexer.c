@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <stdbool.h>
 #include <string.h>
 #include "lexer.h"
 
@@ -28,16 +29,16 @@ static void advance(Lexer* lexer)
     lexer->position++;
 }
 
-static int is_symbol(char character)
+static bool is_symbol(char character)
 {
     return character != 0 && strchr("<>=+-*/%!&|", character) != NULL;
 }
 
-static int is_name_start(char character)
+static bool is_name_start(char character)
 {
     return isalpha((unsigned char)character);
 }
-static int is_name_char(char character)
+static bool is_name_char(char character)
 {
     return isalnum((unsigned char)character) || character == '_';
 }

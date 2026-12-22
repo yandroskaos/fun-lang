@@ -238,7 +238,7 @@ static struct
     Name** slots;
     size_t capacity;
     size_t count;
-} names;
+} names = {0};
 
 static uint64_t hash_text(char const* text, size_t length)
 {
@@ -269,7 +269,7 @@ static Name* intern_length(char const* text, size_t length)
         names.capacity = capacity;
     }
     size_t j = hash_text(text, length) & (names.capacity - 1);
-    for (Name* name; (name = names.slots[j]); j = (j + 1) & (names.capacity - 1))
+    for (Name* name = NULL; (name = names.slots[j]); j = (j + 1) & (names.capacity - 1))
         if (name->length == length && memcmp(name->text, text, length) == 0)
             return name;
     Name* name = allocate_zeroed(sizeof(Name));
@@ -292,7 +292,7 @@ static Name* find_name(char const* text, size_t length)
     if (!names.capacity)
         return NULL;
     size_t j = hash_text(text, length) & (names.capacity - 1);
-    for (Name* name; (name = names.slots[j]); j = (j + 1) & (names.capacity - 1))
+    for (Name* name = NULL; (name = names.slots[j]); j = (j + 1) & (names.capacity - 1))
         if (name->length == length && memcmp(name->text, text, length) == 0)
             return name;
     return NULL;
@@ -920,7 +920,7 @@ static void format_number(CharBuffer* buffer, double number)
         return;
     }
     // The fewest digits that read back as the same number
-    char scratch[64];
+    char scratch[64] = {0};
     for (int precision = 0; precision < 17; precision++)
     {
         snprintf(scratch, sizeof scratch, "%.*e", precision, number);
@@ -933,7 +933,7 @@ static void format_number(CharBuffer* buffer, double number)
         buffer_add_char(buffer, '-');
         cursor++;
     }
-    char digits[32];
+    char digits[32] = {0};
     int digit_count = 0;
     for (; *cursor && *cursor != 'e'; cursor++)
         if (*cursor != '.')
@@ -1185,7 +1185,7 @@ struct Clauses
     ClauseIndex* index;
 };
 
-static Name* REC_NAME;
+static Name* REC_NAME = NULL;
 
 // Literals in the code are permanent; one made while running (a literal type being matched) is collectable
 static bool literal_value(Node const* node, bool permanent, Value* out)
@@ -1303,7 +1303,7 @@ static Pattern compile_pattern(Node const* item, Scope* scope)
 
 static Subpattern* compile_subpattern(Node const* node, Scope* scope)
 {
-    Value literal;
+    Value literal = {0};
     if (literal_value(node, true, &literal))
     {
         Subpattern* subpattern = allocate_zeroed(sizeof(Subpattern));
@@ -1548,7 +1548,7 @@ static void compile_object_builder(Node const* node, Code* code, Scope* scope)
 
 static void compile_expression(Node const* node, Code* code, Scope* scope)
 {
-    Value literal;
+    Value literal = {0};
     if (literal_value(node, true, &literal))
     {
         Instruction emitted = instruction(OPERATION_PUSH, node);
@@ -1866,7 +1866,7 @@ static struct
     ObjectType** values;
     size_t capacity;
     size_t count;
-} object_types;
+} object_types = {0};
 
 static size_t hash_pointer(void const* pointer)
 {
@@ -1960,7 +1960,7 @@ static bool match_type(Node const* type, Value value, int depth)
         }
         case NODE_TYPE_LITERAL:
         {
-            Value literal;
+            Value literal = {0};
             return literal_value(type->first, false, &literal) && equal(literal, value);
         }
         case NODE_TYPE_UNION:
@@ -2056,16 +2056,16 @@ struct Match
 };
 typedef struct Match Match;
 
-static VECTOR(Value) stack;
-static size_t stack_floor;
-static VECTOR(size_t) marks;
-static VECTOR(Builder) builders;        // kept when popped, to reuse their memory
-static VECTOR(Frame) frames;
-static VECTOR(Match) others;            // invoke's: the matching clauses, when more than one matches
-static Function* apply_function;
-static Clauses no_clauses;
+static VECTOR(Value) stack = {0};
+static size_t stack_floor = 0;
+static VECTOR(size_t) marks = {0};
+static VECTOR(Builder) builders = {0};        // kept when popped, to reuse their memory
+static VECTOR(Frame) frames = {0};
+static VECTOR(Match) others = {0};            // invoke's: the matching clauses, when more than one matches
+static Function* apply_function = NULL;
+static Clauses no_clauses = {0};
 static Position current = {.line = 1, .column = 1};
-static Environment* pending;                 // the Environment the next clause tried binds into
+static Environment* pending = NULL;                 // the Environment the next clause tried binds into
 
 static Value pop(Position at)
 {
@@ -2253,7 +2253,7 @@ static int native_range(Value const* arguments, Value* out, void const* data)
 static int native_get(Value const* arguments, Value* out, void const* data)
 {
     (void)data;
-    Value const* found;
+    Value const* found = NULL;
     if (arguments[0].kind == VALUE_LIST && arguments[1].kind == VALUE_NUMBER)
         found = list_slot(arguments[0].list, arguments[1]);
     else if (arguments[0].kind == VALUE_OBJECT && arguments[1].kind == VALUE_STRING)
@@ -2423,7 +2423,7 @@ static int native_to_number(Value const* arguments, Value* out, void const* data
     (void)data;
     if (arguments[0].kind != VALUE_STRING)
         return NATIVE_NO_MATCH;
-    double number;
+    double number = 0;
     *out = parse_number(arguments[0].string->chars, arguments[0].string->length, &number) ? number_value(number) : tag_value(intern("#none"));
     return NATIVE_VALUE;
 }
@@ -2445,7 +2445,7 @@ static int native_read_line(Value const* arguments, Value* out, void const* data
     (void)data;
     fflush(stdout);                  // a prompt shows before the answer is read
     CharBuffer buffer = {0};
-    int character;
+    int character = 0;
     bool read_any = false;
     while ((character = getchar()) != EOF)
     {
@@ -2542,7 +2542,7 @@ static Native native_clause(Node const* item)
         Node const* child = object->children[i];
         if (!child->text && child->second && child->second->kind == NODE_TAG && strcmp(child->second->text, "#native") == 0)
             is_native = true;
-        Value value;
+        Value value = {0};
         if (child->text && child->second && literal_value(child->second, true, &value) && value.kind == VALUE_STRING)
         {
             if (strcmp(child->text, "lib") == 0)
