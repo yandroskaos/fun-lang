@@ -1690,6 +1690,20 @@ static const Value *obj_slot(const Obj *o, Value key) {
     return k ? obj_find(o, k) : NULL;
 }
 
+// a b range: [a a+1 ... ] while below b, made in one step
+static int native_range(const Value *a, Value *out, const void *data) {
+    (void)data;
+    if (a[0].kind != V_NUM || a[1].kind != V_NUM) return NATIVE_NO_MATCH;
+    double from = a[0].d, to = a[1].d;
+    double count = to > from ? ceil(to - from) : 0;
+    if (count > 4e9) return NATIVE_NO_MATCH;
+    size_t n = (size_t)count;
+    Value *items = xmalloc(sizeof(Value) * (n ? n : 1));
+    for (size_t k = 0; k < n; k++) items[k] = num_value(from + (double)k);
+    *out = list_value(new_list(items, n));
+    return NATIVE_VALUE;
+}
+
 // l i get, o k get: the value there, or #none
 static int native_get(const Value *a, Value *out, const void *data) {
     (void)data;
@@ -1873,7 +1887,8 @@ static const struct {
     {"core.gt", native_gt},         {"core.le", native_le},           {"core.ge", native_ge},
     {"core.eq", native_eq},         {"core.ne", native_ne},           {"core.toString", native_to_string},
     {"core.get", native_get},       {"core.set", native_set},         {"core.has", native_has},
-    {"core.keys", native_keys},     {"core.remove", native_remove},   {"core.sort", native_sort},   {"core.toNumber", native_to_number},
+    {"core.keys", native_keys},     {"core.remove", native_remove},   {"core.sort", native_sort},
+    {"core.range", native_range},   {"core.toNumber", native_to_number},
     {"io.show", native_show},       {"io.readLine", native_read_line},
 };
 

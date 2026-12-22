@@ -31,6 +31,12 @@
 'remove : {_ string => _}      = (#native lib="core" name="remove") ;   // o k remove: o without k
 'sort   : {_ => _}             = (#native lib="core" name="sort") ;     // o sort: o shown with its keys sorted
 
+// a b range: the numbers from a, by 1, while below b. In Fun it would be
+//   n n range => [] ;
+//   a b range => [a  a 1 + b range...] ;
+// but each step copies the rest, so the native clause makes the list in one step.
+'range : {number number => [number...]} = (#native lib="core" name="range") ;
+
 // Written in Fun
 true  then _    if => then . ;
 false _    else if => else . ;
