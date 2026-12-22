@@ -13,8 +13,8 @@ fun-parse: $(PARSE_OBJ)
 fun: $(FUN_OBJ)
 	$(CC) $(CFLAGS) -o $@ $(FUN_OBJ) -lm
 
-# The prelude is shared with the JavaScript and C++ VMs: built in as a string literal, a line per line
-prelude.inc: ../js/prelude.fun
+# The prelude, built in as a string literal, a line per line
+prelude.inc: prelude.fun
 	sh embed.sh $< > $@
 
 vm.o: vm.c prelude.inc $(HEADERS)

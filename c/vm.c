@@ -234,6 +234,16 @@ static Name *intern_n(const char *s, size_t n) {
 
 static Name *intern(const char *s) { return intern_n(s, strlen(s)); }
 
+// The name with this text, if there is one. Every key of every object is interned, so a string never interned
+// isn't a key of any object, and looking it up adds nothing.
+static Name *find_name(const char *s, size_t n) {
+    if (!names.cap) return NULL;
+    size_t j = hash_text(s, n) & (names.cap - 1);
+    for (Name *x; (x = names.slots[j]); j = (j + 1) & (names.cap - 1))
+        if (x->len == n && memcmp(x->text, s, n) == 0) return x;
+    return NULL;
+}
+
 static bool text_eq(const char *a, const char *b) { return a && b && strcmp(a, b) == 0; }
 
 // ---------------------------------------------------------------------------
@@ -305,17 +315,60 @@ typedef struct {
 
 typedef VEC(Field) Fields;
 
+// An object is an ordered table from keys to values. Its fields are an array in the order the keys were added,
+// searched in order while there are few. Past OBJ_LINEAR keys it also gets a hash index: open addressing, each
+// slot holding a field's position plus one (0 is empty). Keys are interned, so a key hashes by its address.
+#define OBJ_LINEAR 8
+
 struct Obj {
     GcObj h;
     const Tag *tag;
     Field *fields;       // in key order
     uint32_t count, cap;
+    uint32_t *index;     // NULL while count <= OBJ_LINEAR
+    uint32_t index_cap;  // a power of two, at least twice count
 };
 
+static inline uint32_t key_hash(const Name *key) {
+    uint64_t h = (uint64_t)(uintptr_t)key * 0x9E3779B97F4A7C15ULL;
+    return (uint32_t)(h >> 32);
+}
+
+// The field's position, or count when it has no such key
+static uint32_t obj_position(const Obj *o, const Name *key) {
+    if (!o->index) {
+        for (uint32_t i = 0; i < o->count; i++)
+            if (o->fields[i].key == key) return i;
+        return o->count;
+    }
+    uint32_t mask = o->index_cap - 1;
+    for (uint32_t j = key_hash(key) & mask; o->index[j]; j = (j + 1) & mask)
+        if (o->fields[o->index[j] - 1].key == key) return o->index[j] - 1;
+    return o->count;
+}
+
 static const Value *obj_find(const Obj *o, const Name *key) {
-    for (uint32_t i = 0; i < o->count; i++)
-        if (o->fields[i].key == key) return &o->fields[i].value;
-    return NULL;
+    uint32_t i = obj_position(o, key);
+    return i < o->count ? &o->fields[i].value : NULL;
+}
+
+static void index_put(uint32_t *index, uint32_t cap, const Name *key, uint32_t position) {
+    uint32_t j = key_hash(key) & (cap - 1);
+    while (index[j]) j = (j + 1) & (cap - 1);
+    index[j] = position + 1;
+}
+
+// Builds the index again from the fields, or drops it when the object is small enough to search in order
+static void obj_reindex(Obj *o) {
+    free(o->index);
+    o->index = NULL;
+    o->index_cap = 0;
+    if (o->count <= OBJ_LINEAR) return;
+    uint32_t cap = 16;
+    while (cap < o->count * 2) cap *= 2;
+    o->index = xcalloc(sizeof(uint32_t) * cap);
+    o->index_cap = cap;
+    for (uint32_t i = 0; i < o->count; i++) index_put(o->index, cap, o->fields[i].key, i);
 }
 
 // A native clause reads its inputs in place on the stack and leaves at most one result. out is where the result
@@ -438,22 +491,43 @@ static Obj *new_obj(void) {
     o->tag = NULL;
     o->fields = NULL;
     o->count = o->cap = 0;
+    o->index = NULL;
+    o->index_cap = 0;
     return o;
 }
 
-// Sets a field of an object being built, or of one no one else can see
-static void obj_set(Obj *o, const Name *key, Value v) {
-    for (uint32_t i = 0; i < o->count; i++) {
-        if (o->fields[i].key == key) {
-            o->fields[i].value = v;
-            return;
-        }
-    }
+// Adds a key the object hasn't got, last
+static void obj_append(Obj *o, const Name *key, Value v) {
     if (o->count == o->cap) {
         o->cap = o->cap ? o->cap * 2 : 4;
         o->fields = xrealloc(o->fields, sizeof(Field) * o->cap);
     }
     o->fields[o->count++] = (Field){key, v};
+    if (o->index && o->count * 2 <= o->index_cap) index_put(o->index, o->index_cap, key, o->count - 1);
+    else if (o->count > OBJ_LINEAR) obj_reindex(o);            // the first index, or a bigger one
+}
+
+// Sets a field of an object being built, or of one no one else can see
+static void obj_set(Obj *o, const Name *key, Value v) {
+    uint32_t i = obj_position(o, key);
+    if (i < o->count) o->fields[i].value = v;
+    else obj_append(o, key, v);
+}
+
+// A copy of the object no one else sees
+static Obj *obj_copy(const Obj *o) {
+    Obj *c = new_obj();
+    c->tag = o->tag;
+    c->cap = o->count + 1;
+    c->fields = xmalloc(sizeof(Field) * c->cap);
+    memcpy(c->fields, o->fields, sizeof(Field) * o->count);
+    c->count = o->count;
+    if (o->index) {                    // the fields are where they were, so the index stays right
+        c->index = xmalloc(sizeof(uint32_t) * o->index_cap);
+        memcpy(c->index, o->index, sizeof(uint32_t) * o->index_cap);
+        c->index_cap = o->index_cap;
+    }
+    return c;
 }
 
 // A second reference to v is made: from now on, an update copies it
@@ -494,6 +568,7 @@ static void free_object(GcObj *o) {
         }
         case G_OBJ:
             free(((Obj *)o)->fields);
+            free(((Obj *)o)->index);
             pool_put(&obj_pool, o);
             break;
         case G_FN:
@@ -1442,8 +1517,8 @@ typedef struct {
 
 typedef struct {
     const Tag *tag, *spread_tag;
-    Obj *base;                   // (o... ): the first spread, when no one else sees it, becomes the object built
-    Fields spread, fields;
+    Obj *base;                   // what the spreads add up to: the first one itself when no one else sees it, or a copy
+    Fields fields;               // the written keys, which win over spreads wherever they are
 } Builder;
 
 typedef struct {
@@ -1570,31 +1645,126 @@ static int native_to_string(const Value *a, Value *out, const void *data) {
     return NATIVE_VALUE;
 }
 
-static int native_nth(const Value *a, Value *out, const void *data) {
+// get, set, has, keys, remove: a list is a table from indices to values and an object one from strings to values,
+// so one verb works on both. Every value inside a list or an object is already shared, so reading one out needs no
+// marking, and one put in is marked. An update is in place when no one else sees the list or object.
+
+// The list's index i, or NULL
+static const Value *list_slot(const List *l, Value i) {
+    if (i.kind != V_NUM) return NULL;
+    double d = i.d;
+    if (d < 0 || d >= (double)list_len(l) || d != floor(d)) return NULL;
+    return list_at(l, (size_t)d);
+}
+
+// The object's value at the key, or NULL
+static const Value *obj_slot(const Obj *o, Value key) {
+    if (key.kind != V_STR) return NULL;
+    const Name *k = find_name(key.s->chars, key.s->len);
+    return k ? obj_find(o, k) : NULL;
+}
+
+// l i get, o k get: the value there, or #none
+static int native_get(const Value *a, Value *out, const void *data) {
     (void)data;
-    if (a[0].kind != V_LIST || a[1].kind != V_NUM) return NATIVE_NO_MATCH;
-    double i = a[1].d;
-    if (i >= 0 && i < (double)list_len(a[0].l) && i == floor(i)) *out = *list_at(a[0].l, (size_t)i);
-    else *out = tag_value(intern("#outside"));
+    const Value *v;
+    if (a[0].kind == V_LIST && a[1].kind == V_NUM) v = list_slot(a[0].l, a[1]);
+    else if (a[0].kind == V_OBJ && a[1].kind == V_STR) v = obj_slot(a[0].o, a[1]);
+    else return NATIVE_NO_MATCH;
+    *out = v ? *v : tag_value(intern("#none"));
     return NATIVE_VALUE;
 }
 
-static int native_set_at(const Value *a, Value *out, const void *data) {
+// l i v set: the list with its index i replaced, which must be in it. o k v set: the object with the key k added or
+// replaced, as (o... k= v) does.
+static int native_set(const Value *a, Value *out, const void *data) {
     (void)data;
-    if (a[0].kind != V_LIST || a[1].kind != V_NUM) return NATIVE_NO_MATCH;
-    const List *l = a[0].l;
-    size_t n = list_len(l);
-    double i = a[1].d;
-    if (i < 0 || i >= (double)n || i != floor(i)) return NATIVE_NO_MATCH;
-    share(a[2]);                                  // it goes inside the list
-    if (l->base == l && !l->h.shared) {           // no one else sees it: in place, and the result is the list itself
-        l->items[(size_t)i] = a[2];
+    if (a[0].kind == V_LIST) {
+        const List *l = a[0].l;
+        const Value *slot = list_slot(l, a[1]);
+        if (!slot) return NATIVE_NO_MATCH;
+        size_t i = (size_t)(slot - list_at(l, 0)), n = list_len(l);
+        share(a[2]);
+        if (l->base == l && !l->h.shared) {       // no one else sees it: in place, and the result is the list itself
+            l->items[i] = a[2];
+            return NATIVE_VALUE;
+        }
+        Value *items = xmalloc(sizeof(Value) * n);
+        memcpy(items, list_at(l, 0), sizeof(Value) * n);
+        items[i] = a[2];
+        *out = list_value(new_list(items, n));
         return NATIVE_VALUE;
     }
-    Value *items = xmalloc(sizeof(Value) * n);
-    memcpy(items, list_at(l, 0), sizeof(Value) * n);
-    items[(size_t)i] = a[2];
-    *out = list_value(new_list(items, n));
+    if (a[0].kind != V_OBJ || a[1].kind != V_STR) return NATIVE_NO_MATCH;
+    Obj *o = a[0].o;
+    share(a[2]);
+    if (o->h.shared) o = obj_copy(o);
+    obj_set(o, intern_n(a[1].s->chars, a[1].s->len), a[2]);
+    *out = obj_value(o);
+    return NATIVE_VALUE;
+}
+
+// l i has, o k has: whether there's a value there
+static int native_has(const Value *a, Value *out, const void *data) {
+    (void)data;
+    if (a[0].kind == V_LIST && a[1].kind == V_NUM) *out = bool_value(list_slot(a[0].l, a[1]) != NULL);
+    else if (a[0].kind == V_OBJ && a[1].kind == V_STR) *out = bool_value(obj_slot(a[0].o, a[1]) != NULL);
+    else return NATIVE_NO_MATCH;
+    return NATIVE_VALUE;
+}
+
+static int compare_keys(const void *x, const void *y) {
+    const Name *a = *(const Name *const *)x, *b = *(const Name *const *)y;
+    int c = memcmp(a->text, b->text, a->len < b->len ? a->len : b->len);
+    return c ? c : (a->len > b->len) - (a->len < b->len);
+}
+
+// o keys: the object's keys, as strings, sorted by their bytes. An object is a set of keys, so equal objects give
+// equal lists; the order they were written in is only how show prints them.
+static int native_keys(const Value *a, Value *out, const void *data) {
+    (void)data;
+    if (a[0].kind != V_OBJ) return NATIVE_NO_MATCH;
+    const Obj *o = a[0].o;
+    const Name **sorted = xmalloc(sizeof(Name *) * (o->count ? o->count : 1));
+    for (uint32_t i = 0; i < o->count; i++) sorted[i] = o->fields[i].key;
+    qsort(sorted, o->count, sizeof(Name *), compare_keys);
+    Value *items = xmalloc(sizeof(Value) * (o->count ? o->count : 1));
+    for (uint32_t i = 0; i < o->count; i++) items[i] = str_value(new_str(sorted[i]->text, sorted[i]->len, false));
+    free(sorted);
+    *out = list_value(new_list(items, o->count));
+    return NATIVE_VALUE;
+}
+
+static int compare_fields(const void *x, const void *y) {
+    return compare_keys(&((const Field *)x)->key, &((const Field *)y)->key);
+}
+
+// o sort: the same object with its keys in sorted order, the order keys gives. It's == to o: the order is only how
+// show prints it, so this makes equal objects print the same.
+static int native_sort(const Value *a, Value *out, const void *data) {
+    (void)data;
+    if (a[0].kind != V_OBJ) return NATIVE_NO_MATCH;
+    Obj *o = a[0].o;
+    if (o->h.shared) o = obj_copy(o);
+    qsort(o->fields, o->count, sizeof(Field), compare_fields);
+    if (o->index) obj_reindex(o);                   // the fields moved
+    *out = obj_value(o);
+    return NATIVE_VALUE;
+}
+
+// o k remove: the object without the key k, the same object if it hasn't got it
+static int native_remove(const Value *a, Value *out, const void *data) {
+    (void)data;
+    if (a[0].kind != V_OBJ || a[1].kind != V_STR) return NATIVE_NO_MATCH;
+    Obj *o = a[0].o;
+    const Name *k = find_name(a[1].s->chars, a[1].s->len);
+    uint32_t i = k ? obj_position(o, k) : o->count;
+    if (i == o->count) return NATIVE_VALUE;         // nothing to remove: out already holds the object
+    if (o->h.shared) o = obj_copy(o);
+    memmove(o->fields + i, o->fields + i + 1, sizeof(Field) * (o->count - i - 1));   // the others keep their order
+    o->count--;
+    if (o->index) obj_reindex(o);                   // the fields after it moved
+    *out = obj_value(o);
     return NATIVE_VALUE;
 }
 
@@ -1676,7 +1846,8 @@ static const struct {
     {"core.div", native_div},       {"core.mod", native_mod},         {"core.lt", native_lt},
     {"core.gt", native_gt},         {"core.le", native_le},           {"core.ge", native_ge},
     {"core.eq", native_eq},         {"core.ne", native_ne},           {"core.toString", native_to_string},
-    {"core.nth", native_nth},       {"core.setAt", native_set_at},    {"core.toNumber", native_to_number},
+    {"core.get", native_get},       {"core.set", native_set},         {"core.has", native_has},
+    {"core.keys", native_keys},     {"core.remove", native_remove},   {"core.sort", native_sort},   {"core.toNumber", native_to_number},
     {"io.show", native_show},       {"io.readLine", native_read_line},
 };
 
@@ -1838,6 +2009,7 @@ static bool match_sub(const Sub *s, Value v, Env *b) {
             rest->cap = o->count;
             for (uint32_t i = 0; i < o->count; i++)
                 if (!sub_field(s, o->fields[i].key)) rest->fields[rest->count++] = o->fields[i];
+            obj_reindex(rest);
             return bind(s->rest.slot, obj_value(rest), b);
         }
     }
@@ -2040,7 +2212,6 @@ static void collect(void) {
     for (size_t i = 0; i < builders.len; i++) {
         const Builder *b = &builders.items[i];
         if (b->base) VEC_PUSH(work, &b->base->h);
-        for (size_t k = 0; k < b->spread.len; k++) work_value(&work, b->spread.items[k].value);
         for (size_t k = 0; k < b->fields.len; k++) work_value(&work, b->fields.items[k].value);
     }
     if (pending) VEC_PUSH(work, &pending->h);
@@ -2152,21 +2323,17 @@ static void execute(void) {
                 Builder *b = &builders.items[builders.len++];
                 b->tag = b->spread_tag = NULL;
                 b->base = NULL;
-                b->spread.len = b->fields.len = 0;
+                b->fields.len = 0;
                 break;
             }
             case OP_OBJ_SPREAD: {
                 Value v = pop(i->at);
                 if (v.kind != V_OBJ) error(i->at, "only objects can be spread here, found %s", show(v, false));
                 Builder *b = &VEC_LAST(builders);
-                if (!b->base && b->spread.len == 0 && !v.o->h.shared) {
-                    b->base = v.o;                          // the first spread, and no one else sees it: built on
-                } else if (b->base) {
+                if (!b->base)                               // the first spread: built on, or on a copy
+                    b->base = v.o->h.shared ? obj_copy(v.o) : v.o;
+                else                                        // a later one wins over the earlier ones
                     for (uint32_t k = 0; k < v.o->count; k++) obj_set(b->base, v.o->fields[k].key, v.o->fields[k].value);
-                } else {
-                    for (uint32_t k = 0; k < v.o->count; k++)
-                        set_field(&b->spread, v.o->fields[k].key, v.o->fields[k].value);
-                }
                 if (v.o->tag) b->spread_tag = v.o->tag;
                 break;
             }
@@ -2193,23 +2360,9 @@ static void execute(void) {
             case OP_OBJ_END: {
                 Builder *b = &VEC_LAST(builders);
                 builders.len--;
-                Obj *o;
-                if (b->base) {                              // written keys win, set on the object spread first
-                    o = b->base;
-                    for (size_t k = 0; k < b->fields.len; k++) obj_set(o, b->fields.items[k].key, b->fields.items[k].value);
-                    b->base = NULL;
-                } else {
-                    o = new_obj();
-                    Fields all = {0};
-                    all.cap = b->spread.len + b->fields.len;
-                    all.items = xmalloc(sizeof(Field) * (all.cap ? all.cap : 1));
-                    for (size_t k = 0; k < b->spread.len; k++) all.items[all.len++] = b->spread.items[k];
-                    for (size_t k = 0; k < b->fields.len; k++)
-                        set_field(&all, b->fields.items[k].key, b->fields.items[k].value);
-                    o->fields = all.items;
-                    o->count = (uint32_t)all.len;
-                    o->cap = (uint32_t)all.cap;
-                }
+                Obj *o = b->base ? b->base : new_obj();
+                b->base = NULL;
+                for (size_t k = 0; k < b->fields.len; k++) obj_set(o, b->fields.items[k].key, b->fields.items[k].value);
                 o->tag = b->tag ? b->tag : b->spread_tag;
                 floor_ = VEC_LAST(marks);
                 marks.len--;
